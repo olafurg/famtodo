@@ -1,7 +1,7 @@
 # Fam Todo
 
 One shared family todo list. Icelandic UI, installable PWA, live sync, push notifications.
-Node 20.19+, one dependency (`web-push`), data in plain JSON files under `data/`.
+Node 26+ (current LTS), one dependency (`web-push`), data in plain JSON files under `data/`.
 
 ## Run
 
@@ -23,6 +23,7 @@ Env vars: `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `PUBLIC_URL` (us
 ## Debian setup
 
 ```sh
+# Needs Node 26+; Debian's apt nodejs is older, so install from nodejs.org or NodeSource.
 sudo useradd -r -s /usr/sbin/nologin famtodo
 sudo git clone <this repo> /opt/famtodo && cd /opt/famtodo && sudo npm ci --omit=dev
 sudo chown -R famtodo /opt/famtodo
