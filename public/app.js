@@ -53,7 +53,9 @@ $('#add').addEventListener('submit', async (e) => {
   const text = input.value.trim();
   if (!text) return;
   input.value = '';
-  setItems([{ id: 'tmp', text, done: false }, ...items]);
+  const lc = text.toLocaleLowerCase('is');
+  const old = items.find((i) => i.done && i.text.toLocaleLowerCase('is') === lc);
+  setItems(old ? [{ ...old, done: false }, ...items.filter((i) => i !== old)] : [{ id: 'tmp', text, done: false }, ...items]);
   try { await api('POST', '/api/items', { text }); } catch { input.value = text; }
 });
 

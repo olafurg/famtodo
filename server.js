@@ -179,6 +179,15 @@ const server = http.createServer(async (req, res) => {
       const { text } = await readBody(req);
       const t = String(text || '').trim().slice(0, 500);
       if (!t) return send(res, 400, { error: 'Texti vantar' });
+      // Re-adding something already checked off just unchecks it (moved to the top) instead of duplicating it.
+      const same = (a) => a.toLocaleLowerCase('is') === t.toLocaleLowerCase('is');
+      const old = db.items.find((i) => i.done && same(i.text));
+      if (old) {
+        Object.assign(old, { done: false, doneAt: null, pos: topPos() });
+        save(); broadcast();
+        notify(key, `${dev.name} bætti við: ${old.text}`);
+        return send(res, 200, old);
+      }
       const item = { id: crypto.randomBytes(6).toString('hex'), text: t, done: false, pos: topPos(), doneAt: null, by: dev.name, createdAt: Date.now() };
       db.items.push(item);
       save(); broadcast();

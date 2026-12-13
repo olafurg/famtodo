@@ -17,10 +17,10 @@
   },
   "homepage": "https://github.com/olafurg/famtodo#readme",
   "dependencies": {
-    "web-push": "^3.6.7"
+    "web-push": "^4.0.0"
   },
   "engines": {
-    "node": ">=18"
+    "node": ">=26"
   },
   "private": true
 }

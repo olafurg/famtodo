@@ -1,7 +1,7 @@
 # Fam Todo
 
 One shared family todo list. Icelandic UI, installable PWA, live sync, push notifications.
-Node 18+, one dependency (`web-push`), data in plain JSON files under `data/`.
+Node 26+ (current LTS), one dependency (`web-push`), data in plain JSON files under `data/`.
 
 ## Run
 
@@ -23,6 +23,7 @@ Env vars: `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `PUBLIC_URL` (us
 ## Debian setup
 
 ```sh
+# Needs Node 26+; Debian's apt nodejs is older, so install from nodejs.org or NodeSource.
 sudo useradd -r -s /usr/sbin/nologin famtodo
 sudo git clone <this repo> /opt/famtodo && cd /opt/famtodo && sudo npm ci --omit=dev
 sudo chown -R famtodo /opt/famtodo
@@ -58,7 +59,7 @@ Give the agent its own key: `node server.js invite "OpenClaw"`. Send it as `Auth
 |---|---|---|---|
 | GET | `/api/items` | | JSON list (active first, then done) |
 | GET | `/api/items?format=text` | | `[ ] text  (id)` lines |
-| POST | `/api/items` | `{"text":"Mjólk"}` | add (goes to top) |
+| POST | `/api/items` | `{"text":"Mjólk"}` | add (goes to top; if a matching done item exists it is unchecked instead) |
 | PATCH | `/api/items/:id` | `{"done":true}` and/or `{"text":"..."}` | check, uncheck, edit |
 | DELETE | `/api/items/:id` | | delete |
 | POST | `/api/reorder` | `{"ids":[...]}` | set order of active items |
