@@ -1,7 +1,7 @@
 # Fam Todo
 
 One shared family todo list. Icelandic UI, installable PWA, live sync, push notifications.
-Node 18+, one dependency (`web-push`), data in plain JSON files under `data/`.
+Node 20.19+, one dependency (`web-push`), data in plain JSON files under `data/`.
 
 ## Run
 
@@ -58,7 +58,7 @@ Give the agent its own key: `node server.js invite "OpenClaw"`. Send it as `Auth
 |---|---|---|---|
 | GET | `/api/items` | | JSON list (active first, then done) |
 | GET | `/api/items?format=text` | | `[ ] text  (id)` lines |
-| POST | `/api/items` | `{"text":"Mjólk"}` | add (goes to top) |
+| POST | `/api/items` | `{"text":"Mjólk"}` | add (goes to top; if a matching done item exists it is unchecked instead) |
 | PATCH | `/api/items/:id` | `{"done":true}` and/or `{"text":"..."}` | check, uncheck, edit |
 | DELETE | `/api/items/:id` | | delete |
 | POST | `/api/reorder` | `{"ids":[...]}` | set order of active items |
