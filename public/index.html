@@ -11,24 +11,15 @@
   <link rel="apple-touch-icon" href="/icon-180.png">
   <link rel="icon" href="/icon-192.png">
   <title>Fam Todo</title>
-  <script>
-    // Manifest carries the device key so an installed Home Screen app is already "logged in".
-    (function () {
-      var k = new URLSearchParams(location.search).get('k');
-      try { if (k) localStorage.setItem('k', k); else k = localStorage.getItem('k'); } catch (e) {}
-      var l = document.createElement('link');
-      l.rel = 'manifest';
-      l.href = '/manifest.webmanifest' + (k ? '?k=' + encodeURIComponent(k) : '');
-      document.head.appendChild(l);
-    })();
-  </script>
+  <link rel="manifest" href="/manifest.webmanifest">
   <link rel="stylesheet" href="/style.css">
 </head>
 <body>
   <header>
     <h1>Fam Todo</h1>
     <span id="status" hidden>Ótengt</span>
-    <button id="bell" class="icon" title="Tilkynningar" aria-label="Tilkynningar">🔕</button>
+    <button id="bell" class="icon" title="Tilkynningar" aria-label="Tilkynningar" hidden>🔕</button>
+    <button id="menuBtn" class="icon" title="Aðgangur" aria-label="Aðgangur" hidden>👤</button>
   </header>
 
   <main id="app" hidden>
@@ -42,13 +33,56 @@
     <ul id="done"></ul>
   </main>
 
-  <main id="nokey" hidden>
-    <p>Þetta tæki vantar boðshlekk.</p>
-    <p>Biddu um hlekk og opnaðu hann einu sinni á þessu tæki.</p>
+  <main id="login" class="gate" hidden>
+    <p>Skráðu þig inn með aðgangslykli (passkey).</p>
+    <button class="primary" id="loginBtn">Skrá inn</button>
+    <p class="small">Enginn aðgangur? Biddu stjórnanda um boðshlekk.</p>
+    <p class="error" id="loginErr" hidden></p>
   </main>
+
+  <main id="invite" class="gate" hidden>
+    <p>Hæ <b id="inviteName"></b>! 👋</p>
+    <p>Búðu til aðgangslykil fyrir þetta tæki. Hann notar Face ID, fingrafar eða skjálás, ekkert lykilorð.</p>
+    <button class="primary" id="registerBtn">Búa til aðgangslykil</button>
+    <p class="error" id="inviteErr" hidden></p>
+  </main>
+
+  <dialog id="menu">
+    <header><h2>Aðgangur</h2><button class="icon" data-close aria-label="Loka">×</button></header>
+    <p>Innskráð(ur) sem <b id="meName"></b></p>
+    <button class="secondary" id="logoutBtn">Skrá út</button>
+
+    <section id="adminPanel" hidden>
+      <h3>Notendur</h3>
+      <ul id="users" class="plain"></ul>
+      <form id="inviteForm" class="row">
+        <input id="inviteNameInput" placeholder="Nafn nýs notanda" maxlength="40" required>
+        <label class="chk"><input type="checkbox" id="inviteAdmin"> Stjórnandi</label>
+        <button class="primary">Bjóða</button>
+      </form>
+
+      <h3>Lyklar fyrir forrit</h3>
+      <p class="small">Fyrir gervigreind og skriftur (t.d. OpenClaw). Sent sem <code>Authorization: Bearer …</code></p>
+      <ul id="tokens" class="plain"></ul>
+      <form id="tokenForm" class="row">
+        <input id="tokenName" placeholder="Nafn, t.d. OpenClaw" maxlength="40" required>
+        <button class="primary">Búa til</button>
+      </form>
+
+      <div id="secret" hidden>
+        <p id="secretLabel"></p>
+        <input id="secretValue" readonly>
+        <div class="row">
+          <button class="secondary" id="copyBtn">Afrita</button>
+          <button class="secondary" id="shareBtn" hidden>Deila</button>
+        </div>
+      </div>
+    </section>
+  </dialog>
 
   <p id="hint" hidden>Til að fá tilkynningar: ýttu á <b>Deila</b> → <b>Bæta á heimaskjá</b> og opnaðu appið þaðan.</p>
 
+  <script src="/vendor/webauthn.js"></script>
   <script src="/app.js"></script>
 </body>
 </html>

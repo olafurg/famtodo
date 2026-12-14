@@ -31,5 +31,26 @@ li.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(0,0,0,
 .del { color: var(--muted); padding: 8px 10px; font-size: 20px; }
 .del:hover { color: var(--danger); }
 #done li { opacity: .85; }
-#empty, #nokey, #hint { color: var(--muted); text-align: center; }
+#empty, #hint { color: var(--muted); text-align: center; }
 #hint { font-size: 14px; margin-top: 24px; }
+
+.gate { text-align: center; padding-top: 40px; }
+.small { font-size: 14px; color: var(--muted); }
+.error { color: var(--danger); }
+.primary { background: var(--accent); color: #fff; font-weight: 600; padding: 12px 20px; border-radius: 12px; }
+.secondary { border: 1px solid var(--line); background: var(--card); padding: 8px 14px; border-radius: 10px; }
+.danger { color: var(--danger); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin: 8px 0; }
+.row input:not([type]), #secretValue { flex: 1; min-width: 0; font: inherit; padding: 10px 12px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+#secretValue { width: 100%; font-size: 14px; }
+.chk { font-size: 15px; display: flex; gap: 4px; align-items: center; }
+dialog { width: min(520px, calc(100vw - 24px)); max-height: 85vh; border: 1px solid var(--line); border-radius: 16px; background: var(--card); color: var(--ink); padding: 8px 16px 16px; }
+dialog::backdrop { background: rgba(0,0,0,.35); }
+dialog header { padding: 4px 0; }
+dialog h2 { margin: 0; flex: 1; }
+h3 { font-size: 15px; margin: 22px 0 6px; }
+ul.plain li { display: block; padding: 8px 10px; user-select: auto; -webkit-user-select: auto; }
+ul.plain .meta { font-size: 13px; color: var(--muted); }
+ul.plain .actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
+ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; }
+#secret { margin-top: 16px; padding: 12px; border-radius: 12px; background: var(--bg); }

@@ -17,6 +17,8 @@
   },
   "homepage": "https://github.com/olafurg/famtodo#readme",
   "dependencies": {
+    "@simplewebauthn/browser": "^14.2.0",
+    "@simplewebauthn/server": "^14.2.0",
     "web-push": "^4.0.0"
   },
   "engines": {

@@ -1,5 +1,5 @@
-const CACHE = 'famtodo-v1';
-const SHELL = ['/', '/app.js', '/style.css', '/icon-192.png'];
+const CACHE = 'famtodo-v2';
+const SHELL = ['/', '/app.js', '/style.css', '/icon-192.png', '/vendor/webauthn.js'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));

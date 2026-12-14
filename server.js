@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Fam Todo: one shared family list. Zero framework, one dependency (web-push).
+// Fam Todo: one shared family list. Zero framework; web-push and SimpleWebAuthn.
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
@@ -25,38 +25,54 @@ function writeJSON(name, obj) {
   fs.renameSync(tmp, file(name));
 }
 
-// devices.json is owned by the CLI (invite/revoke), so the server re-reads it when it changes.
-let devCache = { mtime: 0, data: {} };
-function devices() {
-  try {
-    const m = fs.statSync(file('devices.json')).mtimeMs;
-    if (m !== devCache.mtime) devCache = { mtime: m, data: readJSON('devices.json', {}) };
-  } catch { devCache = { mtime: 0, data: {} }; }
-  return devCache.data;
-}
+const auth = require('./auth')({ dataDir: DATA, publicUrl: PUBLIC_URL });
+auth.migrate();
 
 // ---------- CLI ----------
-const [cmd, ...args] = process.argv.slice(2);
+const [cmd, ...rawArgs] = process.argv.slice(2);
 if (cmd) {
-  const devs = readJSON('devices.json', {});
-  if (cmd === 'invite') {
-    const name = args.join(' ').trim();
-    if (!name) { console.error('Usage: node server.js invite <name>'); process.exit(1); }
-    const key = crypto.randomBytes(18).toString('base64url');
-    devs[key] = { name, createdAt: Date.now() };
-    writeJSON('devices.json', devs);
-    console.log(`${name}: ${PUBLIC_URL}/?k=${key}`);
-  } else if (cmd === 'devices') {
-    for (const [k, d] of Object.entries(devs)) console.log(`${d.name}\t${k}\t${new Date(d.createdAt).toISOString().slice(0, 10)}`);
-  } else if (cmd === 'revoke') {
-    const t = args.join(' ');
-    let n = 0;
-    for (const [k, d] of Object.entries(devs)) if (k === t || d.name === t) { delete devs[k]; n++; }
-    writeJSON('devices.json', devs);
-    console.log(`Revoked ${n} device(s).`);
-  } else {
-    console.log('Commands: invite <name> | devices | revoke <name|key>   (no command = start server)');
-  }
+  const flags = rawArgs.filter((a) => a.startsWith('--'));
+  const arg = rawArgs.filter((a) => !a.startsWith('--')).join(' ').trim();
+  const user = () => { const u = auth.findUser(arg); if (!u) { console.error(`No user "${arg}".`); process.exit(1); } return u; };
+  const need = (usage) => { if (!arg) { console.error(`Usage: node server.js ${usage}`); process.exit(1); } };
+  try {
+    if (cmd === 'invite') {
+      need('invite <name> [--admin]');
+      const u = auth.findUser(arg) || auth.createUser(arg, { admin: flags.includes('--admin') });
+      console.log(`${u.name}${u.admin ? ' (admin)' : ''}: ${auth.createInvite(u.id)}`);
+    } else if (cmd === 'users') {
+      for (const u of auth.listUsers()) console.log([u.name, u.admin ? 'admin' : '', `${u.passkeys} passkey(s)`, `${u.sessions} session(s)`, u.invitePending ? 'invite pending' : ''].join('\t'));
+    } else if (cmd === 'admin') {
+      need('admin <name> [--off]');
+      const u = auth.updateUser(user().id, { admin: !flags.includes('--off') });
+      console.log(`${u.name}: ${u.admin ? 'admin' : 'not admin'}`);
+    } else if (cmd === 'reset') {
+      need('reset <name>');
+      console.log(`${arg}: passkeys and sessions removed. New link: ${auth.resetUser(user().id)}`);
+    } else if (cmd === 'remove') {
+      need('remove <name>');
+      auth.removeUser(user().id);
+      console.log(`Removed ${arg}.`);
+    } else if (cmd === 'token') {
+      need('token <name>');
+      console.log(`${arg}: ${auth.createToken(arg)}\n(Shown once. Send as "Authorization: Bearer <token>".)`);
+    } else if (cmd === 'tokens') {
+      for (const t of auth.listTokens()) console.log(`${t.name}\t${t.id}\t${new Date(t.createdAt).toISOString().slice(0, 10)}`);
+    } else if (cmd === 'revoke-token') {
+      need('revoke-token <name|id>');
+      console.log(`Revoked ${auth.removeToken(arg)} token(s).`);
+    } else {
+      console.log(`Commands (no command = start server):
+  invite <name> [--admin]   new user + one-time link (or a new link for an existing user)
+  users                     list users
+  admin <name> [--off]      make admin / remove admin
+  reset <name>              remove passkeys + sessions, print a new link
+  remove <name>             delete user
+  token <name>              API token for an agent
+  tokens                    list API tokens
+  revoke-token <name|id>`);
+    }
+  } catch (e) { console.error(e.message); process.exit(1); }
   process.exit(0);
 }
 
@@ -68,6 +84,15 @@ webpush.setVapidDetails(VAPID_SUBJECT, vapid.publicKey, vapid.privateKey);
 const db = readJSON('db.json', { items: [], subs: {} });
 const save = () => writeJSON('db.json', db);
 
+// Push subscriptions used to be keyed by device key; move them to the migrated user.
+const legacy = auth.takeLegacy();
+for (const [k, subs] of Object.entries(db.subs)) {
+  const uid = legacy[auth.hash(k)];
+  if (uid) { db.subs[uid] = (db.subs[uid] || []).concat(subs); delete db.subs[k]; }
+}
+for (const k of Object.keys(db.subs)) if (!auth.exists(k)) delete db.subs[k];
+save();
+
 function sorted() {
   const active = db.items.filter((i) => !i.done).sort((a, b) => a.pos - b.pos);
   const done = db.items.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
@@ -76,19 +101,21 @@ function sorted() {
 const topPos = () => Math.min(0, ...db.items.filter((i) => !i.done).map((i) => i.pos)) - 1;
 
 // ---------- Live sync (SSE) ----------
-const clients = new Set();
+const clients = new Map(); // res -> identity id
 function broadcast() {
   const msg = `data: ${JSON.stringify({ items: sorted() })}\n\n`;
-  for (const res of clients) res.write(msg);
+  for (const [res, id] of clients) {
+    if (auth.exists(id)) res.write(msg); else { clients.delete(res); res.end(); } // removed user: cut off
+  }
 }
-setInterval(() => { for (const res of clients) res.write(': ping\n\n'); }, 25000);
+setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000);
 
 // ---------- Push ----------
-async function notify(fromKey, body) {
+async function notify(fromId, body) {
   const payload = JSON.stringify({ title: 'Fam Todo', body });
   let dirty = false;
   await Promise.all(Object.entries(db.subs).map(async ([key, subs]) => {
-    if (key === fromKey || !devices()[key]) return;
+    if (key === fromId || !auth.exists(key)) return;
     for (const sub of [...subs]) {
       try { await webpush.sendNotification(sub, payload, { TTL: 3600 }); }
       catch (e) {
@@ -117,17 +144,10 @@ function readBody(req) {
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(e); } });
   });
 }
-function authKey(req, url) {
-  const h = req.headers.authorization;
-  if (h && h.startsWith('Bearer ')) return h.slice(7);
-  if (req.headers['x-key']) return req.headers['x-key'];
-  if (url.searchParams.get('k')) return url.searchParams.get('k');
-  const m = /(?:^|;\s*)k=([^;]+)/.exec(req.headers.cookie || '');
-  return m && decodeURIComponent(m[1]);
-}
+const VENDOR = { '/vendor/webauthn.js': path.join(__dirname, 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js') };
 function serveStatic(res, p) {
-  const fp = path.join(STATIC, path.normalize(p === '/' ? '/index.html' : p));
-  if (!fp.startsWith(STATIC)) return send(res, 404, 'Not found');
+  const fp = VENDOR[p] || path.join(STATIC, path.normalize(p === '/' ? '/index.html' : p));
+  if (!VENDOR[p] && !fp.startsWith(STATIC + path.sep)) return send(res, 404, 'Not found');
   fs.readFile(fp, (err, data) => {
     if (err) return send(res, 404, 'Not found');
     res.writeHead(200, { 'Content-Type': MIME[path.extname(fp)] || 'application/octet-stream', 'Cache-Control': 'no-cache' });
@@ -140,25 +160,59 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   const p = url.pathname;
 
-  // Manifest is dynamic so the Home Screen app opens with the device key (iOS gives installed apps separate storage).
   if (p === '/manifest.webmanifest') {
-    const k = url.searchParams.get('k') || '';
-    const start = k ? `/?k=${encodeURIComponent(k)}` : '/';
     return send(res, 200, JSON.stringify({
-      name: 'Fam Todo', short_name: 'Fam Todo', lang: 'is', start_url: start, scope: '/', id: '/',
+      name: 'Fam Todo', short_name: 'Fam Todo', lang: 'is', start_url: '/', scope: '/', id: '/',
       display: 'standalone', background_color: '#f6f4ef', theme_color: '#2f6f4f',
       icons: [192, 512].map((s) => ({ src: `/icon-${s}.png`, sizes: `${s}x${s}`, type: 'image/png', purpose: 'any maskable' })),
     }), { 'Content-Type': 'application/manifest+json' });
   }
   if (!p.startsWith('/api/')) return serveStatic(res, p);
 
-  const key = authKey(req, url);
-  const dev = key && devices()[key];
-  if (!dev) return send(res, 401, { error: 'Ógildur lykill' });
-  const cookie = { 'Set-Cookie': `k=${encodeURIComponent(key)}; Path=/; Max-Age=315360000; HttpOnly; SameSite=Lax` };
+  // Cookie auth + SameSite=Lax already blocks cross-site writes; also refuse foreign Origins.
+  if (req.method !== 'GET' && req.headers.origin && req.headers.origin !== auth.origin) return send(res, 403, { error: 'Rangur uppruni' });
 
   try {
-    if (p === '/api/me' && req.method === 'GET') return send(res, 200, { name: dev.name }, cookie);
+    // ----- Sign-in (no session needed) -----
+    if (p === '/api/auth/invite' && req.method === 'GET') return send(res, 200, auth.inviteInfo(url.searchParams.get('i')));
+    if (p === '/api/auth/register/options' && req.method === 'POST') return send(res, 200, await auth.registerOptions((await readBody(req)).invite));
+    if (p === '/api/auth/register/verify' && req.method === 'POST') {
+      const b = await readBody(req);
+      return send(res, 200, { ok: true }, await auth.registerVerify(b.invite, b.response, req));
+    }
+    if (p === '/api/auth/login/options' && req.method === 'POST') return send(res, 200, await auth.loginOptions());
+    if (p === '/api/auth/login/verify' && req.method === 'POST') return send(res, 200, { ok: true }, await auth.loginVerify((await readBody(req)).response, req));
+
+    const me = auth.identify(req);
+    if (!me) return send(res, 401, { error: 'Ekki innskráð(ur)' });
+
+    if (p === '/api/auth/logout' && req.method === 'POST') return send(res, 200, { ok: true }, me.session ? auth.endSession(me.session) : {});
+    if (p === '/api/me' && req.method === 'GET') return send(res, 200, { id: me.id, name: me.name, admin: me.admin });
+
+    // ----- Admin -----
+    if (p.startsWith('/api/admin/')) {
+      if (!me.admin) return send(res, 403, { error: 'Aðeins fyrir stjórnendur' });
+      if (p === '/api/admin/users' && req.method === 'GET') return send(res, 200, { users: auth.listUsers() });
+      if (p === '/api/admin/users' && req.method === 'POST') {
+        const b = await readBody(req);
+        const u = auth.createUser(b.name, { admin: !!b.admin });
+        return send(res, 201, { user: u, url: auth.createInvite(u.id) });
+      }
+      const um = /^\/api\/admin\/users\/(\w+)(\/invite|\/reset)?$/.exec(p);
+      if (um && req.method === 'POST' && um[2] === '/invite') return send(res, 200, { url: auth.createInvite(um[1]) });
+      if (um && req.method === 'POST' && um[2] === '/reset') return send(res, 200, { url: auth.resetUser(um[1]) });
+      if (um && !um[2] && req.method === 'PATCH') return send(res, 200, auth.updateUser(um[1], await readBody(req), me.id));
+      if (um && !um[2] && req.method === 'DELETE') {
+        auth.removeUser(um[1], me.id);
+        delete db.subs[um[1]]; save(); broadcast();
+        return send(res, 200, { ok: true });
+      }
+      if (p === '/api/admin/tokens' && req.method === 'GET') return send(res, 200, { tokens: auth.listTokens() });
+      if (p === '/api/admin/tokens' && req.method === 'POST') return send(res, 201, { token: auth.createToken((await readBody(req)).name) });
+      const tm = /^\/api\/admin\/tokens\/(\w+)$/.exec(p);
+      if (tm && req.method === 'DELETE') { auth.removeToken(tm[1]); return send(res, 200, { ok: true }); }
+      return send(res, 404, { error: 'Fannst ekki' });
+    }
 
     if (p === '/api/items' && req.method === 'GET') {
       if (url.searchParams.get('format') === 'text') {
@@ -170,7 +224,7 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
       res.write(`data: ${JSON.stringify({ items: sorted() })}\n\n`);
-      clients.add(res);
+      clients.set(res, me.id);
       req.on('close', () => clients.delete(res));
       return;
     }
@@ -185,13 +239,13 @@ const server = http.createServer(async (req, res) => {
       if (old) {
         Object.assign(old, { done: false, doneAt: null, pos: topPos() });
         save(); broadcast();
-        notify(key, `${dev.name} bætti við: ${old.text}`);
+        notify(me.id, `${me.name} bætti við: ${old.text}`);
         return send(res, 200, old);
       }
-      const item = { id: crypto.randomBytes(6).toString('hex'), text: t, done: false, pos: topPos(), doneAt: null, by: dev.name, createdAt: Date.now() };
+      const item = { id: crypto.randomBytes(6).toString('hex'), text: t, done: false, pos: topPos(), doneAt: null, by: me.name, createdAt: Date.now() };
       db.items.push(item);
       save(); broadcast();
-      notify(key, `${dev.name} bætti við: ${t}`);
+      notify(me.id, `${me.name} bætti við: ${t}`);
       return send(res, 201, item);
     }
 
@@ -209,7 +263,7 @@ const server = http.createServer(async (req, res) => {
         if (typeof b.text === 'string' && b.text.trim()) item.text = b.text.trim().slice(0, 500);
         if (typeof b.done === 'boolean' && b.done !== item.done) {
           item.done = b.done;
-          if (b.done) { item.doneAt = Date.now(); notify(key, `${dev.name} kláraði: ${item.text}`); }
+          if (b.done) { item.doneAt = Date.now(); notify(me.id, `${me.name} kláraði: ${item.text}`); }
           else { item.doneAt = null; item.pos = topPos(); }
         }
         save(); broadcast();
@@ -230,20 +284,20 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/push/subscribe' && req.method === 'POST') {
       const sub = await readBody(req);
       if (!sub || !sub.endpoint) return send(res, 400, { error: 'Vantar áskrift' });
-      db.subs[key] = (db.subs[key] || []).filter((s) => s.endpoint !== sub.endpoint).concat(sub);
+      db.subs[me.id] = (db.subs[me.id] || []).filter((s) => s.endpoint !== sub.endpoint).concat(sub);
       save();
       return send(res, 200, { ok: true });
     }
     if (p === '/api/push/unsubscribe' && req.method === 'POST') {
       const { endpoint } = await readBody(req);
-      db.subs[key] = (db.subs[key] || []).filter((s) => s.endpoint !== endpoint);
+      db.subs[me.id] = (db.subs[me.id] || []).filter((s) => s.endpoint !== endpoint);
       save();
       return send(res, 200, { ok: true });
     }
 
     send(res, 404, { error: 'Fannst ekki' });
   } catch (e) {
-    send(res, 400, { error: String(e.message || e) });
+    send(res, e.status || 400, { error: String(e.message || e) });
   }
 });
 
