@@ -544,6 +544,10 @@ function startApp() {
   if (invite) { try { return await showInvite(invite); } catch {} }
   try {
     me = await api('GET', '/api/me');
+    // Keep the saved passkey's label in the password manager up to date (where the browser supports it).
+    if (me.passkey && window.PublicKeyCredential && PublicKeyCredential.signalCurrentUserDetails) {
+      PublicKeyCredential.signalCurrentUserDetails(me.passkey).catch(() => {});
+    }
     try { localStorage.setItem('me', JSON.stringify(me)); localStorage.removeItem('k'); } catch {}
     return startApp();
   } catch (e) {

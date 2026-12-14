@@ -147,7 +147,7 @@ async function notify(fromId, list, body) {
 }
 
 // ---------- HTTP helpers ----------
-const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
+const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.ico': 'image/x-icon', '.svg': 'image/svg+xml', '.webmanifest': 'application/manifest+json', '.json': 'application/json' };
 
 function send(res, code, obj, headers = {}) {
   const body = typeof obj === 'string' ? obj : JSON.stringify(obj);
@@ -161,7 +161,10 @@ function readBody(req) {
     req.on('end', () => { try { resolve(s ? JSON.parse(s) : {}); } catch (e) { reject(e); } });
   });
 }
-const VENDOR = { '/vendor/webauthn.js': path.join(__dirname, 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js') };
+const VENDOR = {
+  '/apple-touch-icon.png': path.join(STATIC, 'icon-180.png'), // the path icon fetchers (password managers etc.) try
+  '/vendor/webauthn.js': path.join(__dirname, 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js'),
+};
 // index.html links its scripts and styles as /app.js?v=<content hash>, so a page can never run
 // with a stale copy from any cache (browser, service worker or CDN). Hashes are taken at startup.
 const stamp = (p) => crypto.createHash('sha256').update(fs.readFileSync(VENDOR[p] || path.join(STATIC, p))).digest('hex').slice(0, 10);
@@ -214,7 +217,7 @@ const server = http.createServer(async (req, res) => {
     if (!me) return send(res, 401, { error: 'Ekki innskráð(ur)' });
 
     if (p === '/api/auth/logout' && req.method === 'POST') return send(res, 200, { ok: true }, me.session ? auth.endSession(me.session) : {});
-    if (p === '/api/me' && req.method === 'GET') return send(res, 200, { id: me.id, name: me.name, admin: me.admin });
+    if (p === '/api/me' && req.method === 'GET') return send(res, 200, { id: me.id, name: me.name, admin: me.admin, passkey: me.kind === 'user' ? auth.passkeyInfo(me.id) : null });
 
     // ----- Admin -----
     if (p.startsWith('/api/admin/')) {

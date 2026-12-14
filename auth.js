@@ -216,13 +216,23 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
     return { name: a.users[i.userId].name };
   }
 
+  // How the passkey is labelled in password managers (1Password, iCloud Keychain...): the user's name.
+  const passkeyNames = (u) => ({ userName: u.name, userDisplayName: u.name });
+  // For PublicKeyCredential.signalCurrentUserDetails(): lets the browser update a saved passkey's name.
+  function passkeyInfo(userId) {
+    const u = load().users[userId];
+    if (!u) return null;
+    const n = passkeyNames(u);
+    return { rpId: rpID, userId: Buffer.from(u.id, 'hex').toString('base64url'), name: n.userName, displayName: n.userDisplayName };
+  }
+
   async function registerOptions(token) {
     const a = load();
     const i = validInvite(a, token);
     if (!i) throw httpError(404, 'Hlekkurinn er útrunninn eða þegar notaður');
     const u = a.users[i.userId];
     const opts = await generateRegistrationOptions({
-      rpName: 'Fam Todo', rpID, userName: u.name, userDisplayName: u.name,
+      rpName: 'Fam Todo', rpID, ...passkeyNames(u),
       userID: new Uint8Array(Buffer.from(u.id, 'hex')),
       attestationType: 'none',
       excludeCredentials: u.credentials.map((c) => ({ id: c.id, transports: c.transports })),
@@ -283,7 +293,7 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
     listUsers, createUser, createInvite, updateUser, removeUser, resetUser,
     createToken, listTokens, removeToken,
     identify, exists, endSession,
-    inviteInfo, registerOptions, registerVerify, loginOptions, loginVerify, takeLegacy,
+    inviteInfo, passkeyInfo, registerOptions, registerVerify, loginOptions, loginVerify, takeLegacy,
   };
 };
 
