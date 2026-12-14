@@ -1,24 +1,48 @@
 # Fam Todo
 
 One shared family todo list. Icelandic UI, installable PWA, live sync, push notifications.
-Node 26+ (current LTS), one dependency (`web-push`), data in plain JSON files under `data/`.
+Node 26+ (current LTS), sign-in with passkeys, data in plain JSON files under `data/`.
+Dependencies: `web-push`, `@simplewebauthn/server` and `@simplewebauthn/browser`.
 
 ## Run
 
 ```sh
 npm install
-node server.js invite "Anna"      # prints a link like https://todo.olafurg.com/?k=...
+node server.js invite "Anna"      # prints a one-time link like https://todo.olafurg.com/?i=...
 npm start                          # http://localhost:8080
 ```
 
-Open the invite link once on each device. The key is remembered (localStorage + cookie, and baked into the Home Screen app).
+## Users and sign-in
+
+No sign-ups and no passwords. An admin invites someone, they open the one-time link and create a **passkey** (Face ID, fingerprint or screen lock). After that they sign in with the passkey. Synced passkeys (iCloud Keychain, Google Password Manager) work on all of that person's devices. A phone can also sign in a computer with a QR code.
+
+- Links work once and expire after 7 days. Making a new link for someone cancels their old one.
+- Admins manage everything in the app (👤 button) or from the CLI. The first user is made admin automatically.
+- Lost device: **Reset** removes that person's passkeys and sessions and gives a new link.
+- Passkeys need HTTPS (or `localhost`). Plain `http://<lan-ip>:8080` can't sign in.
 
 ```sh
-node server.js devices             # list devices
-node server.js revoke "Anna"       # revoke by name or key
+node server.js invite "Anna" [--admin]   # new user + link, or a new link for an existing user
+node server.js users                     # list users
+node server.js admin "Anna" [--off]      # make / unmake admin
+node server.js reset "Anna"              # remove passkeys + sessions, print a new link
+node server.js remove "Anna"             # delete user
+node server.js token "OpenClaw"          # API token for an agent (shown once)
+node server.js tokens                    # list tokens
+node server.js revoke-token "OpenClaw"
 ```
 
-Env vars: `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `PUBLIC_URL` (used in invite links), `VAPID_SUBJECT` (mailto: for push).
+Env vars: `PORT` (8080), `HOST` (0.0.0.0), `DATA_DIR` (./data), `PUBLIC_URL` (used for links and as the passkey origin, must match the URL people use), `VAPID_SUBJECT` (mailto: for push).
+
+### Upgrading from device keys
+
+On first start, `data/devices.json` is converted: each name becomes a user, and each old device key becomes a one-time link valid for 90 days. Old links and installed Home Screen apps go straight to "create a passkey". Push subscriptions carry over. Then:
+
+```sh
+node server.js admin "<your name>"   # nobody is admin after migration
+node server.js token "OpenClaw"      # agents need a new API token; old keys no longer work for the API
+node server.js remove "OpenClaw"     # if an agent got migrated as a user
+```
 
 ## Debian setup
 
@@ -28,7 +52,7 @@ sudo useradd -r -s /usr/sbin/nologin famtodo
 sudo git clone <this repo> /opt/famtodo && cd /opt/famtodo && sudo npm ci --omit=dev
 sudo chown -R famtodo /opt/famtodo
 sudo cp deploy/famtodo.service /etc/systemd/system/ && sudo systemctl enable --now famtodo
-sudo -u famtodo PUBLIC_URL=https://todo.olafurg.com node server.js invite "Anna"
+sudo -u famtodo PUBLIC_URL=https://todo.olafurg.com node server.js invite "Anna" --admin
 ```
 
 ### Public HTTPS via Cloudflare Tunnel (no open ports)
@@ -49,11 +73,11 @@ cloudflared tunnel route dns famtodo todo.olafurg.com
 sudo cloudflared service install
 ```
 
-At home on plain `http://<lan-ip>:8080` the list works, but offline mode and notifications do not (browsers require HTTPS).
+Plain `http://<lan-ip>:8080` won't work for sign-in, offline mode or notifications: browsers require HTTPS for all three.
 
 ## Agent API (OpenClaw etc.)
 
-Give the agent its own key: `node server.js invite "OpenClaw"`. Send it as `Authorization: Bearer <key>`.
+Give the agent its own token: `node server.js token "OpenClaw"` (or in the app: 👤 → Lyklar fyrir forrit). Send it as `Authorization: Bearer <token>`.
 
 | Method | Path | Body | |
 |---|---|---|---|
@@ -65,8 +89,8 @@ Give the agent its own key: `node server.js invite "OpenClaw"`. Send it as `Auth
 | POST | `/api/reorder` | `{"ids":[...]}` | set order of active items |
 
 ```sh
-curl -s -H "Authorization: Bearer $KEY" localhost:8080/api/items?format=text
-curl -s -H "Authorization: Bearer $KEY" -H 'Content-Type: application/json' -d '{"text":"Mjólk"}' localhost:8080/api/items
+curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/items?format=text
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"text":"Mjólk"}' localhost:8080/api/items
 ```
 
 Agent actions sync live and trigger notifications like anyone else's ("OpenClaw bætti við: Mjólk").
@@ -74,6 +98,7 @@ Agent actions sync live and trigger notifications like anyone else's ("OpenClaw 
 ## Files
 
 - `server.js` server + CLI
+- `auth.js` users, invites, passkeys, sessions, API tokens
 - `public/` app (index.html, app.js, style.css, sw.js, icons)
 - `scripts/icons.js` regenerates icons
-- `data/` created at runtime: `db.json` (items, push subs), `devices.json` (keys), `vapid.json` (push keys). Back this up.
+- `data/` created at runtime: `db.json` (items, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
