@@ -1,6 +1,6 @@
 # Fam Todo
 
-One shared family todo list. Icelandic UI, installable PWA, live sync, push notifications.
+Shared family todo lists. Icelandic UI, installable PWA, live sync, push notifications.
 Node 26+ (current LTS), sign-in with passkeys, data in plain JSON files under `data/`.
 Dependencies: `web-push`, `@simplewebauthn/server` and `@simplewebauthn/browser`.
 
@@ -79,18 +79,26 @@ Plain `http://<lan-ip>:8080` won't work for sign-in, offline mode or notificatio
 
 Give the agent its own token: `node server.js token "OpenClaw"` (or in the app: 👤 → Lyklar fyrir forrit). Send it as `Authorization: Bearer <token>`.
 
+`list` can be a list's id or its name (case-insensitive). Without it, items go to the first list.
+
 | Method | Path | Body | |
 |---|---|---|---|
-| GET | `/api/items` | | JSON list (active first, then done) |
-| GET | `/api/items?format=text` | | `[ ] text  (id)` lines |
-| POST | `/api/items` | `{"text":"Mjólk"}` | add (goes to top; if a matching done item exists it is unchecked instead) |
-| PATCH | `/api/items/:id` | `{"done":true}` and/or `{"text":"..."}` | check, uncheck, edit |
+| GET | `/api/lists` | | lists, with `open` = unchecked count |
+| POST | `/api/lists` | `{"name":"Innkaup"}` | new list |
+| PATCH | `/api/lists/:id` | `{"name":"..."}` | rename |
+| DELETE | `/api/lists/:id` | | delete list and its items (not the last list) |
+| POST | `/api/lists/reorder` | `{"ids":[...]}` | set list order |
+| GET | `/api/items?list=Innkaup` | | one list's items (active first, then done) |
+| GET | `/api/items` | | every list and item |
+| GET | `/api/items?format=text[&list=...]` | | `[ ] text  (id)` lines, grouped under `# List` without `list` |
+| POST | `/api/items` | `{"text":"Mjólk","list":"Innkaup"}` | add (goes to top; a matching done item on that list is unchecked instead) |
+| PATCH | `/api/items/:id` | `{"done":true}`, `{"text":"..."}`, `{"list":"..."}` | check, uncheck, edit, move to another list |
 | DELETE | `/api/items/:id` | | delete |
-| POST | `/api/reorder` | `{"ids":[...]}` | set order of active items |
+| POST | `/api/reorder` | `{"ids":[...]}` | set order of a list's active items |
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/items?format=text
-curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"text":"Mjólk"}' localhost:8080/api/items
+curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"text":"Mjólk","list":"Innkaup"}' localhost:8080/api/items
 ```
 
 Agent actions sync live and trigger notifications like anyone else's ("OpenClaw bætti við: Mjólk").
@@ -106,4 +114,4 @@ Every change comes with a prompt in `updates/` for the agent that runs the serve
 - `public/` app (index.html, app.js, style.css, sw.js, icons)
 - `scripts/icons.js` regenerates icons
 - `updates/` step-by-step update prompts for the server's agent
-- `data/` created at runtime: `db.json` (items, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
+- `data/` created at runtime: `db.json` (lists, items, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
