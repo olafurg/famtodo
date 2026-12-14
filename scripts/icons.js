@@ -52,3 +52,18 @@ for (const s of [180, 192, 512]) {
   fs.writeFileSync(path.join(__dirname, '..', 'public', `icon-${s}.png`), png(s));
   console.log(`icon-${s}.png`);
 }
+
+// favicon.ico: an ICO file may hold PNG images directly (16, 32 and 48 px here).
+const sizes = [16, 32, 48], pngs = sizes.map(png);
+const head = Buffer.alloc(6 + 16 * sizes.length);
+head.writeUInt16LE(0, 0); head.writeUInt16LE(1, 2); head.writeUInt16LE(sizes.length, 4);
+let offset = head.length;
+sizes.forEach((s, i) => {
+  const e = 6 + 16 * i;
+  head[e] = s; head[e + 1] = s; head[e + 2] = 0; head[e + 3] = 0;
+  head.writeUInt16LE(1, e + 4); head.writeUInt16LE(32, e + 6);
+  head.writeUInt32LE(pngs[i].length, e + 8); head.writeUInt32LE(offset, e + 12);
+  offset += pngs[i].length;
+});
+fs.writeFileSync(path.join(__dirname, '..', 'public', 'favicon.ico'), Buffer.concat([head, ...pngs]));
+console.log('favicon.ico');
