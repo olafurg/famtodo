@@ -145,8 +145,18 @@ function readBody(req) {
   });
 }
 const VENDOR = { '/vendor/webauthn.js': path.join(__dirname, 'node_modules/@simplewebauthn/browser/dist/bundle/index.umd.min.js') };
+// index.html links its scripts and styles as /app.js?v=<content hash>, so a page can never run
+// with a stale copy from any cache (browser, service worker or CDN). Hashes are taken at startup.
+const stamp = (p) => crypto.createHash('sha256').update(fs.readFileSync(VENDOR[p] || path.join(STATIC, p))).digest('hex').slice(0, 10);
+const INDEX = fs.readFileSync(path.join(STATIC, 'index.html'), 'utf8')
+  .replace(/(src|href)="(\/(?:app\.js|style\.css|vendor\/webauthn\.js))"/g, (_, a, p) => `${a}="${p}?v=${stamp(p)}"`);
+
 function serveStatic(res, p) {
-  const fp = VENDOR[p] || path.join(STATIC, path.normalize(p === '/' ? '/index.html' : p));
+  if (p === '/' || p === '/index.html') {
+    res.writeHead(200, { 'Content-Type': MIME['.html'], 'Cache-Control': 'no-cache' });
+    return res.end(INDEX);
+  }
+  const fp = VENDOR[p] || path.join(STATIC, path.normalize(p));
   if (!VENDOR[p] && !fp.startsWith(STATIC + path.sep)) return send(res, 404, 'Not found');
   fs.readFile(fp, (err, data) => {
     if (err) return send(res, 404, 'Not found');
