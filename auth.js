@@ -216,9 +216,8 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
     return { name: a.users[i.userId].name };
   }
 
-  // How the passkey is labelled in password managers (1Password, iCloud Keychain...).
-  // Managers title the entry by domain, so the app name goes in the user name.
-  const passkeyNames = (u) => ({ userName: `${u.name} · Fam Todo`, userDisplayName: `${u.name} · Fam Todo` });
+  // How the passkey is labelled in password managers (1Password, iCloud Keychain...): the user's name.
+  const passkeyNames = (u) => ({ userName: u.name, userDisplayName: u.name });
   // For PublicKeyCredential.signalCurrentUserDetails(): lets the browser update a saved passkey's name.
   function passkeyInfo(userId) {
     const u = load().users[userId];
