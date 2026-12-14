@@ -1,5 +1,5 @@
-const CACHE = 'famtodo-v2';
-const SHELL = ['/', '/app.js', '/style.css', '/icon-192.png', '/vendor/webauthn.js'];
+const CACHE = 'famtodo-v3';
+const SHELL = ['/', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)));
@@ -19,10 +19,17 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(
     fetch(e.request)
       .then((res) => {
-        if (res.ok) { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(url.pathname, copy)); }
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE).then(async (c) => {
+            // Keep one version per asset: drop /app.js?v=old when /app.js?v=new arrives.
+            if (url.searchParams.has('v')) for (const r of await c.keys()) { const u = new URL(r.url); if (u.pathname === url.pathname && u.search !== url.search) c.delete(r); }
+            c.put(url.pathname + url.search, copy);
+          });
+        }
         return res;
       })
-      .catch(() => caches.match(url.pathname).then((r) => r || caches.match('/')))
+      .catch(() => caches.match(url.pathname + url.search).then((r) => r || caches.match('/')))
   );
 });
 
