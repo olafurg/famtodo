@@ -16,14 +16,14 @@
 </head>
 <body>
   <header>
-    <h1>Fam Todo</h1>
+    <button id="drawerBtn" class="icon" title="Listar" aria-label="Listar" hidden>☰</button>
+    <h1 id="title">Fam Todo</h1>
     <span id="status" hidden>Ótengt</span>
     <button id="bell" class="icon" title="Tilkynningar" aria-label="Tilkynningar" hidden>🔕</button>
     <button id="menuBtn" class="icon" title="Aðgangur" aria-label="Aðgangur" hidden>👤</button>
   </header>
 
   <main id="app" hidden>
-    <nav id="tabs" class="tabs" aria-label="Listar"></nav>
     <form id="add" autocomplete="off">
       <input id="text" placeholder="Bæta við…" enterkeyhint="done" maxlength="500">
       <button type="submit">Bæta við</button>
@@ -35,6 +35,12 @@
       <ul id="done"></ul>
     </div>
   </main>
+
+  <dialog id="drawer" aria-label="Listar">
+    <header><h2>Listar</h2><button class="icon" data-close aria-label="Loka">×</button></header>
+    <ul id="listRows"></ul>
+    <button id="newList" class="secondary">+ Nýr listi</button>
+  </dialog>
 
   <dialog id="listDlg">
     <form id="listForm" autocomplete="off">

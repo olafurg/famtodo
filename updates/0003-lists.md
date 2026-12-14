@@ -6,9 +6,10 @@ data in `/opt/famtodo/data`, public URL `https://todo.olafurg.com`). Apply 0001 
 
 ## What changed
 
-- Everyone can create, rename and delete lists. Lists show as chips under the header. Tap a chip
-  to switch, tap the active chip (⋯) to rename or delete, `+` for a new list, or swipe sideways to switch.
-  Press and hold a chip, then drag, to reorder lists.
+- Everyone can create, rename, delete and reorder lists. The header shows the current list's name;
+  ☰ (or tapping the name) opens a drawer with all lists: tap to switch, ⋯ to rename or delete,
+  drag ⋮⋮ to reorder, "+ Nýr listi" to add. Swiping sideways on the list also switches lists.
+- Fixes dragging items to reorder, which stopped after one step on touch screens.
 - On first start, `data/db.json` gets a `lists` array. All existing items go into a list named
   **"Listi"**, which can be renamed in the app.
 - Notifications are titled with the list name, and tapping one opens that list.

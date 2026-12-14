@@ -38,7 +38,7 @@ function render() {
   pending = false;
   const list = curList();
   if (list && list.id !== cur) selectList(list.id, { quiet: true });
-  renderTabs();
+  renderLists();
   const mine = items.filter((i) => list && i.listId === list.id);
   const active = mine.filter((i) => !i.done);
   const done = mine.filter((i) => i.done);
@@ -123,141 +123,98 @@ function startEdit(li, item) {
   el.addEventListener('keydown', onKey);
 }
 
-// ---------- Drag to reorder (pointer events: works with touch and mouse) ----------
-$('#active').addEventListener('pointerdown', (e) => {
-  const handle = e.target.closest('.handle');
-  if (!handle) return;
-  e.preventDefault();
-  const li = handle.closest('li');
-  const list = li.parentElement;
-  const grab = e.clientY - li.getBoundingClientRect().top;
-  busy = true;
-  li.classList.add('dragging');
-  handle.setPointerCapture(e.pointerId);
+// ---------- Drag to reorder by the ⋮⋮ handle (pointer events: touch and mouse) ----------
+function sortable(ul, onDrop) {
+  ul.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.handle');
+    if (!handle) return;
+    e.preventDefault();
+    const li = handle.closest('li');
+    const grab = e.clientY - li.getBoundingClientRect().top;
+    busy = true;
+    li.classList.add('dragging');
+    // Listen on window: moving the row in the DOM drops pointer capture, so events stop reaching the handle.
+    const move = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      li.style.transform = '';
+      const others = [...ul.children].filter((c) => c !== li);
+      const before = others.find((c) => { const r = c.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
+      if (li.nextElementSibling !== before) ul.insertBefore(li, before || null);
+      li.style.transform = `translateY(${ev.clientY - grab - li.getBoundingClientRect().top}px)`;
+    };
+    const up = (ev) => {
+      if (ev.pointerId !== e.pointerId) return;
+      removeEventListener('pointermove', move);
+      removeEventListener('pointerup', up);
+      removeEventListener('pointercancel', up);
+      li.style.transform = '';
+      li.classList.remove('dragging');
+      busy = false;
+      onDrop([...ul.children].map((c) => c.dataset.id));
+    };
+    addEventListener('pointermove', move);
+    addEventListener('pointerup', up);
+    addEventListener('pointercancel', up);
+  });
+}
 
-  const move = (ev) => {
-    li.style.transform = '';
-    const others = [...list.children].filter((c) => c !== li);
-    const before = others.find((c) => { const r = c.getBoundingClientRect(); return ev.clientY < r.top + r.height / 2; });
-    list.insertBefore(li, before || null);
-    li.style.transform = `translateY(${ev.clientY - grab - li.getBoundingClientRect().top}px)`;
-  };
-  const up = () => {
-    handle.removeEventListener('pointermove', move);
-    handle.removeEventListener('pointerup', up);
-    handle.removeEventListener('pointercancel', up);
-    li.style.transform = '';
-    li.classList.remove('dragging');
-    busy = false;
-    const ids = [...list.children].map((c) => c.dataset.id);
-    const byId = Object.fromEntries(items.map((i) => [i.id, i]));
-    const moved = new Set(ids);
-    setItems([...ids.map((id) => byId[id]).filter(Boolean), ...items.filter((i) => !moved.has(i.id))]);
-    api('POST', '/api/reorder', { ids });
-  };
-  handle.addEventListener('pointermove', move);
-  handle.addEventListener('pointerup', up);
-  handle.addEventListener('pointercancel', up);
+sortable($('#active'), (ids) => {
+  const byId = Object.fromEntries(items.map((i) => [i.id, i]));
+  const moved = new Set(ids);
+  setItems([...ids.map((id) => byId[id]).filter(Boolean), ...items.filter((i) => !moved.has(i.id))]);
+  api('POST', '/api/reorder', { ids });
 });
 
 // ---------- Lists ----------
+// The list on screen is the page title. All lists live in a drawer (☰ or tap the title).
 function selectList(id, { quiet = false, dir = 0 } = {}) {
   cur = id;
   try { localStorage.setItem('list', id); } catch {}
   if (quiet) return;
   render();
   if (dir) { // little slide in the direction of the swipe
-    const ul = $('#lists-body');
-    ul.classList.remove('from-left', 'from-right');
-    void ul.offsetWidth;
-    ul.classList.add(dir > 0 ? 'from-right' : 'from-left');
+    const body = $('#lists-body');
+    body.classList.remove('from-left', 'from-right');
+    void body.offsetWidth;
+    body.classList.add(dir > 0 ? 'from-right' : 'from-left');
   }
-  const tab = $(`#tabs [data-list="${id}"]`);
-  if (tab) tab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
 }
 
-function renderTabs() {
-  const tabs = lists.map((l) => {
+function renderLists() {
+  const list = curList();
+  $('#title').textContent = list ? list.name : 'Fam Todo';
+  document.title = list ? `${list.name} · Fam Todo` : 'Fam Todo';
+  $('#listRows').replaceChildren(...lists.map((l) => {
     const open = items.filter((i) => i.listId === l.id && !i.done).length;
-    const on = l === curList();
-    const b = document.createElement('button');
-    b.className = 'tab' + (on ? ' on' : '');
-    b.dataset.list = l.id;
-    b.setAttribute('aria-pressed', on);
-    if (on) b.title = 'Ýttu aftur til að breyta';
-    b.append(l.name);
-    if (open) { const c = document.createElement('span'); c.className = 'count'; c.textContent = open; b.append(c); }
-    if (on) { const m = document.createElement('span'); m.className = 'more'; m.textContent = '⋯'; m.setAttribute('aria-label', 'Breyta lista'); b.append(m); }
-    return b;
-  });
-  const add = document.createElement('button');
-  add.className = 'tab add'; add.textContent = '+'; add.title = 'Nýr listi'; add.setAttribute('aria-label', 'Nýr listi');
-  $('#tabs').replaceChildren(...tabs, add);
+    const li = document.createElement('li');
+    li.dataset.id = l.id;
+    if (l === list) li.className = 'on';
+    li.innerHTML = `<span class="handle" aria-label="Draga">⋮⋮</span>
+      <button class="pick"><span class="name"></span><span class="count"></span></button>
+      <button class="edit" aria-label="Breyta lista" title="Breyta">⋯</button>`;
+    li.querySelector('.name').textContent = l.name;
+    li.querySelector('.count').textContent = open || '';
+    return li;
+  }));
 }
 
-$('#tabs').addEventListener('click', (e) => {
-  const t = e.target.closest('.tab');
-  if (!t || tabDrag.justDropped) return;
-  if (t.classList.contains('add')) return openListDialog(null);
-  if (t.dataset.list === cur) return openListDialog(curList());
-  selectList(t.dataset.list);
+$('#drawerBtn').addEventListener('click', () => $('#drawer').showModal());
+$('#title').addEventListener('click', () => $('#drawer').showModal());
+$('#drawer').addEventListener('click', (e) => {
+  if (e.target === $('#drawer') || e.target.closest('[data-close]')) return $('#drawer').close();
+  if (e.target.closest('#newList')) return openListDialog(null);
+  const li = e.target.closest('#listRows li');
+  if (!li) return;
+  const list = lists.find((l) => l.id === li.dataset.id);
+  if (e.target.closest('.edit')) return openListDialog(list);
+  if (e.target.closest('.pick')) { selectList(list.id); $('#drawer').close(); }
 });
-
-// Press and hold a chip, then drag sideways to reorder lists.
-// Holding first keeps a quick swipe free for scrolling the chip bar, and a tap for switching.
-const tabDrag = { timer: null, on: false, justDropped: false };
-$('#tabs').addEventListener('pointerdown', (e) => {
-  const chip = e.target.closest('.tab:not(.add)');
-  if (!chip || e.button > 0) return;
-  const bar = $('#tabs');
-  const start = { x: e.clientX, y: e.clientY };
-  let grab = 0;
-  const cleanup = () => {
-    clearTimeout(tabDrag.timer);
-    bar.removeEventListener('pointermove', move);
-    bar.removeEventListener('pointerup', up);
-    bar.removeEventListener('pointercancel', up);
-  };
-  const move = (ev) => {
-    if (!tabDrag.on) {
-      if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 8) cleanup(); // a scroll, not a hold
-      return;
-    }
-    chip.style.transform = '';
-    const others = [...bar.querySelectorAll('.tab:not(.add)')].filter((c) => c !== chip);
-    const before = others.find((c) => { const r = c.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
-    bar.insertBefore(chip, before || bar.querySelector('.add'));
-    chip.style.transform = `translateX(${ev.clientX - grab - chip.getBoundingClientRect().left}px)`;
-  };
-  const up = () => {
-    cleanup();
-    if (!tabDrag.on) return;
-    tabDrag.on = false; busy = false;
-    chip.style.transform = '';
-    chip.classList.remove('dragging');
-    bar.classList.remove('sorting');
-    tabDrag.justDropped = true; setTimeout(() => { tabDrag.justDropped = false; }, 0); // swallow the click
-    const ids = [...bar.querySelectorAll('.tab:not(.add)')].map((c) => c.dataset.list);
-    if (ids.join() === lists.map((l) => l.id).join()) return render();
-    lists = ids.map((id) => lists.find((l) => l.id === id));
-    persist(); render();
-    api('POST', '/api/lists/reorder', { ids });
-  };
-  tabDrag.timer = setTimeout(() => {
-    tabDrag.on = true; busy = true;
-    grab = start.x - chip.getBoundingClientRect().left;
-    chip.classList.add('dragging');
-    bar.classList.add('sorting');
-    try { bar.setPointerCapture(e.pointerId); } catch {}
-    if (navigator.vibrate) navigator.vibrate(10);
-  }, 350);
-  bar.addEventListener('pointermove', move);
-  bar.addEventListener('pointerup', up);
-  bar.addEventListener('pointercancel', up);
+sortable($('#listRows'), (ids) => {
+  if (ids.join() === lists.map((l) => l.id).join()) return render();
+  lists = ids.map((id) => lists.find((l) => l.id === id));
+  persist(); render();
+  api('POST', '/api/lists/reorder', { ids });
 });
-// While dragging, stop the browser from scrolling the bar or opening a long-press menu.
-$('#tabs').addEventListener('touchmove', (e) => { if (tabDrag.on) e.preventDefault(); }, { passive: false });
-$('#tabs').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Swipe sideways on the list to switch lists.
 let swipe = null;
@@ -299,6 +256,7 @@ $('#listForm').addEventListener('submit', async (e) => {
       const l = await api('POST', '/api/lists', { name });
       if (!lists.some((x) => x.id === l.id)) lists = [...lists, l];
       selectList(l.id);
+      $('#drawer').close();
     }
     $('#listDlg').close();
   } catch (err) { $('#listErr').textContent = err.message; $('#listErr').hidden = false; }
@@ -380,6 +338,8 @@ function showLogin() {
   show('login');
   $('#bell').hidden = true;
   $('#menuBtn').hidden = true;
+  $('#drawerBtn').hidden = true;
+  $('#title').textContent = 'Fam Todo';
   if (!WA.browserSupportsWebAuthn()) return err($('#loginErr'), new Error('Þessi vafri styður ekki aðgangslykla.'));
   prepLogin();
 }
@@ -502,6 +462,7 @@ function startApp() {
   show('app');
   $('#bell').hidden = false;
   $('#menuBtn').hidden = false;
+  $('#drawerBtn').hidden = false;
   render();
   connect();
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').then(updateBell);
