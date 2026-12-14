@@ -83,6 +83,12 @@ webpush.setVapidDetails(VAPID_SUBJECT, vapid.publicKey, vapid.privateKey);
 
 const db = readJSON('db.json', { items: [], subs: {} });
 const save = () => writeJSON('db.json', db);
+const newId = () => crypto.randomBytes(6).toString('hex');
+const lower = (s) => String(s).toLocaleLowerCase('is');
+
+// Lists. Before lists existed there was one list; its items move into a default list.
+if (!db.lists || !db.lists.length) db.lists = [{ id: newId(), name: 'Listi', pos: 0, createdAt: Date.now(), by: '' }];
+for (const i of db.items) if (!i.listId || !db.lists.some((l) => l.id === i.listId)) i.listId = db.lists[0].id;
 
 // Push subscriptions used to be keyed by device key; move them to the migrated user.
 const legacy = auth.takeLegacy();
@@ -93,17 +99,27 @@ for (const [k, subs] of Object.entries(db.subs)) {
 for (const k of Object.keys(db.subs)) if (!auth.exists(k)) delete db.subs[k];
 save();
 
-function sorted() {
-  const active = db.items.filter((i) => !i.done).sort((a, b) => a.pos - b.pos);
-  const done = db.items.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
+const lists = () => [...db.lists].sort((a, b) => a.pos - b.pos);
+// A list by id or (case-insensitive) name; no ref = the first list.
+const findList = (ref) => (ref ? db.lists.find((l) => l.id === ref) || db.lists.find((l) => lower(l.name) === lower(ref)) : lists()[0]);
+function sorted(listId) {
+  const its = listId ? db.items.filter((i) => i.listId === listId) : db.items;
+  const active = its.filter((i) => !i.done).sort((a, b) => a.pos - b.pos);
+  const done = its.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
   return [...active, ...done];
 }
-const topPos = () => Math.min(0, ...db.items.filter((i) => !i.done).map((i) => i.pos)) - 1;
+const topPos = (listId) => Math.min(0, ...db.items.filter((i) => !i.done && i.listId === listId).map((i) => i.pos)) - 1;
+const state = () => JSON.stringify({ lists: lists(), items: sorted() });
+function cleanListName(name) {
+  const n = String(name || '').trim().slice(0, 60);
+  if (!n) throw Object.assign(new Error('Nafn vantar'), { status: 400 });
+  return n;
+}
 
 // ---------- Live sync (SSE) ----------
 const clients = new Map(); // res -> identity id
 function broadcast() {
-  const msg = `data: ${JSON.stringify({ items: sorted() })}\n\n`;
+  const msg = `data: ${state()}\n\n`;
   for (const [res, id] of clients) {
     if (auth.exists(id)) res.write(msg); else { clients.delete(res); res.end(); } // removed user: cut off
   }
@@ -111,8 +127,9 @@ function broadcast() {
 setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000);
 
 // ---------- Push ----------
-async function notify(fromId, body) {
-  const payload = JSON.stringify({ title: 'Fam Todo', body });
+// The notification title is the list's name; tapping it opens that list.
+async function notify(fromId, list, body) {
+  const payload = JSON.stringify({ title: db.lists.length > 1 ? list.name : 'Fam Todo', body, list: list.id });
   let dirty = false;
   await Promise.all(Object.entries(db.subs).map(async ([key, subs]) => {
     if (key === fromId || !auth.exists(key)) return;
@@ -224,38 +241,87 @@ const server = http.createServer(async (req, res) => {
       return send(res, 404, { error: 'Fannst ekki' });
     }
 
-    if (p === '/api/items' && req.method === 'GET') {
-      if (url.searchParams.get('format') === 'text') {
-        return send(res, 200, sorted().map((i) => `${i.done ? '[x]' : '[ ]'} ${i.text}  (${i.id})`).join('\n') + '\n');
+    // ----- Lists -----
+    if (p === '/api/lists' && req.method === 'GET') {
+      return send(res, 200, { lists: lists().map((l) => ({ ...l, open: db.items.filter((i) => i.listId === l.id && !i.done).length })) });
+    }
+    if (p === '/api/lists' && req.method === 'POST') {
+      const name = cleanListName((await readBody(req)).name);
+      if (db.lists.some((l) => lower(l.name) === lower(name))) return send(res, 409, { error: 'Listi með þessu nafni er til' });
+      const list = { id: newId(), name, pos: Math.max(0, ...db.lists.map((l) => l.pos)) + 1, createdAt: Date.now(), by: me.name };
+      db.lists.push(list);
+      save(); broadcast();
+      return send(res, 201, list);
+    }
+    const lm = /^\/api\/lists\/(\w+)$/.exec(p);
+    if (lm) {
+      const list = db.lists.find((l) => l.id === lm[1]);
+      if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
+      if (req.method === 'PATCH') {
+        const name = cleanListName((await readBody(req)).name);
+        if (db.lists.some((l) => l !== list && lower(l.name) === lower(name))) return send(res, 409, { error: 'Listi með þessu nafni er til' });
+        list.name = name;
+        save(); broadcast();
+        return send(res, 200, list);
       }
-      return send(res, 200, { items: sorted() });
+      if (req.method === 'DELETE') {
+        if (db.lists.length === 1) return send(res, 400, { error: 'Það þarf að vera a.m.k. einn listi' });
+        db.lists = db.lists.filter((l) => l !== list);
+        db.items = db.items.filter((i) => i.listId !== list.id);
+        save(); broadcast();
+        return send(res, 200, { ok: true });
+      }
+    }
+    // Body: { ids: [...] } = list ids in the desired order.
+    if (p === '/api/lists/reorder' && req.method === 'POST') {
+      const { ids } = await readBody(req);
+      if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });
+      ids.forEach((id, n) => { const l = db.lists.find((x) => x.id === id); if (l) l.pos = n; });
+      save(); broadcast();
+      return send(res, 200, { ok: true });
+    }
+
+    // ----- Items -----
+    // ?list=<id or name> picks a list; without it JSON has every list's items, text is grouped by list.
+    if (p === '/api/items' && req.method === 'GET') {
+      const ref = url.searchParams.get('list');
+      const list = ref && findList(ref);
+      if (ref && !list) return send(res, 404, { error: 'Listinn fannst ekki' });
+      const line = (i) => `${i.done ? '[x]' : '[ ]'} ${i.text}  (${i.id})`;
+      if (url.searchParams.get('format') === 'text') {
+        const out = list ? sorted(list.id).map(line) : lists().flatMap((l) => [`# ${l.name}`, ...sorted(l.id).map(line), '']);
+        return send(res, 200, out.join('\n').trimEnd() + '\n');
+      }
+      return send(res, 200, list ? { list, items: sorted(list.id) } : { lists: lists(), items: sorted() });
     }
 
     if (p === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      res.write(`data: ${JSON.stringify({ items: sorted() })}\n\n`);
+      res.write(`data: ${state()}\n\n`);
       clients.set(res, me.id);
       req.on('close', () => clients.delete(res));
       return;
     }
 
+    // Body: { text, list? } where list is an id or name (default: first list).
     if (p === '/api/items' && req.method === 'POST') {
-      const { text } = await readBody(req);
-      const t = String(text || '').trim().slice(0, 500);
+      const b = await readBody(req);
+      const list = findList(b.list);
+      if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
+      const t = String(b.text || '').trim().slice(0, 500);
       if (!t) return send(res, 400, { error: 'Texti vantar' });
-      // Re-adding something already checked off just unchecks it (moved to the top) instead of duplicating it.
-      const same = (a) => a.toLocaleLowerCase('is') === t.toLocaleLowerCase('is');
-      const old = db.items.find((i) => i.done && same(i.text));
+      // Re-adding something already checked off on that list just unchecks it (moved to the top) instead of duplicating it.
+      const old = db.items.find((i) => i.listId === list.id && i.done && lower(i.text) === lower(t));
       if (old) {
-        Object.assign(old, { done: false, doneAt: null, pos: topPos() });
+        Object.assign(old, { done: false, doneAt: null, pos: topPos(list.id) });
         save(); broadcast();
-        notify(me.id, `${me.name} bætti við: ${old.text}`);
+        notify(me.id, list, `${me.name} bætti við: ${old.text}`);
         return send(res, 200, old);
       }
-      const item = { id: crypto.randomBytes(6).toString('hex'), text: t, done: false, pos: topPos(), doneAt: null, by: me.name, createdAt: Date.now() };
+      const item = { id: newId(), listId: list.id, text: t, done: false, pos: topPos(list.id), doneAt: null, by: me.name, createdAt: Date.now() };
       db.items.push(item);
       save(); broadcast();
-      notify(me.id, `${me.name} bætti við: ${t}`);
+      notify(me.id, list, `${me.name} bætti við: ${t}`);
       return send(res, 201, item);
     }
 
@@ -271,17 +337,23 @@ const server = http.createServer(async (req, res) => {
       if (req.method === 'PATCH') {
         const b = await readBody(req);
         if (typeof b.text === 'string' && b.text.trim()) item.text = b.text.trim().slice(0, 500);
+        if (b.list !== undefined) {
+          const to = findList(b.list);
+          if (!to) return send(res, 404, { error: 'Listinn fannst ekki' });
+          if (to.id !== item.listId) { item.listId = to.id; if (!item.done) item.pos = topPos(to.id); }
+        }
         if (typeof b.done === 'boolean' && b.done !== item.done) {
           item.done = b.done;
-          if (b.done) { item.doneAt = Date.now(); notify(me.id, `${me.name} kláraði: ${item.text}`); }
-          else { item.doneAt = null; item.pos = topPos(); }
+          const list = db.lists.find((l) => l.id === item.listId);
+          if (b.done) { item.doneAt = Date.now(); notify(me.id, list, `${me.name} kláraði: ${item.text}`); }
+          else { item.doneAt = null; item.pos = topPos(item.listId); }
         }
         save(); broadcast();
         return send(res, 200, item);
       }
     }
 
-    // Body: { ids: [...] } = active item ids in the desired order.
+    // Body: { ids: [...] } = active item ids (of one list) in the desired order.
     if (p === '/api/reorder' && req.method === 'POST') {
       const { ids } = await readBody(req);
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });

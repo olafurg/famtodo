@@ -23,15 +23,30 @@
   </header>
 
   <main id="app" hidden>
+    <nav id="tabs" class="tabs" aria-label="Listar"></nav>
     <form id="add" autocomplete="off">
       <input id="text" placeholder="Bæta við…" enterkeyhint="done" maxlength="500">
       <button type="submit">Bæta við</button>
     </form>
-    <ul id="active"></ul>
-    <p id="empty" hidden>Ekkert á listanum 🎉</p>
-    <h2 id="doneTitle" hidden>Lokið</h2>
-    <ul id="done"></ul>
+    <div id="lists-body">
+      <ul id="active"></ul>
+      <p id="empty" hidden>Ekkert á listanum 🎉</p>
+      <h2 id="doneTitle" hidden>Lokið</h2>
+      <ul id="done"></ul>
+    </div>
   </main>
+
+  <dialog id="listDlg">
+    <form id="listForm" autocomplete="off">
+      <header><h2 id="listDlgTitle">Nýr listi</h2><button type="button" class="icon" data-close aria-label="Loka">×</button></header>
+      <div class="row">
+        <input id="listName" placeholder="Nafn, t.d. Innkaup" maxlength="60" required>
+        <button class="primary" id="listSave">Búa til</button>
+      </div>
+      <p class="error" id="listErr" hidden></p>
+      <button type="button" class="secondary danger" id="listDelete" hidden>Eyða lista</button>
+    </form>
+  </dialog>
 
   <main id="login" class="gate" hidden>
     <p>Skráðu þig inn með aðgangslykli (passkey).</p>

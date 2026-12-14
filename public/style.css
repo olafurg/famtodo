@@ -54,3 +54,19 @@ ul.plain .meta { font-size: 13px; color: var(--muted); }
 ul.plain .actions { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 6px; }
 ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid var(--line); border-radius: 8px; }
 #secret { margin-top: 16px; padding: 12px; border-radius: 12px; background: var(--bg); }
+
+.tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px -16px 4px; padding: 4px 16px; scroll-padding: 0 16px; }
+.tabs::-webkit-scrollbar { display: none; }
+.tab { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 15px; white-space: nowrap; }
+.tab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
+.tab .count { font-size: 12px; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--bg); color: var(--muted); text-align: center; }
+.tab.on .count { background: rgba(255,255,255,.25); color: #fff; }
+.tab .more { opacity: .85; margin-left: -2px; }
+.tab.add { color: var(--muted); font-size: 18px; padding: 4px 14px; }
+#lists-body { min-height: 50vh; }
+#lists-body.from-right { animation: from-right .2s ease-out; }
+#lists-body.from-left { animation: from-left .2s ease-out; }
+@keyframes from-right { from { transform: translateX(24px); opacity: .4; } }
+@keyframes from-left { from { transform: translateX(-24px); opacity: .4; } }
+#listDlg .row input { flex: 1; }
+#listDelete { margin-top: 12px; }

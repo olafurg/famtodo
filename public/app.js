@@ -1,8 +1,11 @@
 const $ = (s) => document.querySelector(s);
 const show = (id) => { for (const m of ['app', 'login', 'invite']) $('#' + m).hidden = m !== id; };
 
-let items = [];
-try { items = JSON.parse(localStorage.getItem('items') || '[]'); } catch {}
+// Everything (all lists' items) is kept locally so the app opens instantly and works offline.
+let lists = [], items = [];
+try { ({ lists = [], items = [] } = JSON.parse(localStorage.getItem('state') || '{}')); } catch {}
+let cur = null;      // id of the list on screen
+try { cur = localStorage.getItem('list'); localStorage.removeItem('items'); } catch {}
 let me = null;      // { id, name, admin } once signed in
 let busy = false;    // editing or dragging: hold off re-rendering
 let pending = false; // a server update arrived while busy
@@ -19,16 +22,26 @@ async function api(method, path, body) {
   return data;
 }
 
+function persist() { try { localStorage.setItem('state', JSON.stringify({ lists, items })); } catch {} }
 function setItems(next) {
   items = next;
-  try { localStorage.setItem('items', JSON.stringify(items)); } catch {}
+  persist();
   if (busy) pending = true; else render();
 }
+function setState(data) {
+  lists = data.lists;
+  setItems(data.items);
+}
+const curList = () => lists.find((l) => l.id === cur) || lists[0];
 
 function render() {
   pending = false;
-  const active = items.filter((i) => !i.done);
-  const done = items.filter((i) => i.done);
+  const list = curList();
+  if (list && list.id !== cur) selectList(list.id, { quiet: true });
+  renderTabs();
+  const mine = items.filter((i) => list && i.listId === list.id);
+  const active = mine.filter((i) => !i.done);
+  const done = mine.filter((i) => i.done);
   $('#active').replaceChildren(...active.map(row));
   $('#done').replaceChildren(...done.map(row));
   $('#empty').hidden = active.length > 0;
@@ -53,15 +66,17 @@ $('#add').addEventListener('submit', async (e) => {
   const input = $('#text');
   const text = input.value.trim();
   if (!text) return;
+  if (!curList()) return;
   input.value = '';
+  const list = curList().id;
   const lc = text.toLocaleLowerCase('is');
-  const old = items.find((i) => i.done && i.text.toLocaleLowerCase('is') === lc);
-  setItems(old ? [{ ...old, done: false }, ...items.filter((i) => i !== old)] : [{ id: 'tmp', text, done: false }, ...items]);
-  try { await api('POST', '/api/items', { text }); } catch { input.value = text; }
+  const old = items.find((i) => i.listId === list && i.done && i.text.toLocaleLowerCase('is') === lc);
+  setItems(old ? [{ ...old, done: false }, ...items.filter((i) => i !== old)] : [{ id: 'tmp', listId: list, text, done: false }, ...items]);
+  try { await api('POST', '/api/items', { text, list }); } catch { input.value = text; }
 });
 
 document.addEventListener('click', (e) => {
-  const li = e.target.closest('li');
+  const li = e.target.closest('#active li, #done li');
   if (!li) return;
   const id = li.dataset.id;
   const item = items.find((i) => i.id === id);
@@ -136,7 +151,8 @@ $('#active').addEventListener('pointerdown', (e) => {
     busy = false;
     const ids = [...list.children].map((c) => c.dataset.id);
     const byId = Object.fromEntries(items.map((i) => [i.id, i]));
-    setItems([...ids.map((id) => byId[id]).filter(Boolean), ...items.filter((i) => i.done)]);
+    const moved = new Set(ids);
+    setItems([...ids.map((id) => byId[id]).filter(Boolean), ...items.filter((i) => !moved.has(i.id))]);
     api('POST', '/api/reorder', { ids });
   };
   handle.addEventListener('pointermove', move);
@@ -144,12 +160,113 @@ $('#active').addEventListener('pointerdown', (e) => {
   handle.addEventListener('pointercancel', up);
 });
 
+// ---------- Lists ----------
+function selectList(id, { quiet = false, dir = 0 } = {}) {
+  cur = id;
+  try { localStorage.setItem('list', id); } catch {}
+  if (quiet) return;
+  render();
+  if (dir) { // little slide in the direction of the swipe
+    const ul = $('#lists-body');
+    ul.classList.remove('from-left', 'from-right');
+    void ul.offsetWidth;
+    ul.classList.add(dir > 0 ? 'from-right' : 'from-left');
+  }
+  const tab = $(`#tabs [data-list="${id}"]`);
+  if (tab) tab.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+}
+
+function renderTabs() {
+  const tabs = lists.map((l) => {
+    const open = items.filter((i) => i.listId === l.id && !i.done).length;
+    const on = l === curList();
+    const b = document.createElement('button');
+    b.className = 'tab' + (on ? ' on' : '');
+    b.dataset.list = l.id;
+    b.setAttribute('aria-pressed', on);
+    if (on) b.title = 'Ýttu aftur til að breyta';
+    b.append(l.name);
+    if (open) { const c = document.createElement('span'); c.className = 'count'; c.textContent = open; b.append(c); }
+    if (on) { const m = document.createElement('span'); m.className = 'more'; m.textContent = '⋯'; m.setAttribute('aria-label', 'Breyta lista'); b.append(m); }
+    return b;
+  });
+  const add = document.createElement('button');
+  add.className = 'tab add'; add.textContent = '+'; add.title = 'Nýr listi'; add.setAttribute('aria-label', 'Nýr listi');
+  $('#tabs').replaceChildren(...tabs, add);
+}
+
+$('#tabs').addEventListener('click', (e) => {
+  const t = e.target.closest('.tab');
+  if (!t) return;
+  if (t.classList.contains('add')) return openListDialog(null);
+  if (t.dataset.list === cur) return openListDialog(curList());
+  selectList(t.dataset.list);
+});
+
+// Swipe sideways on the list to switch lists.
+let swipe = null;
+$('#lists-body').addEventListener('touchstart', (e) => {
+  if (busy || e.touches.length !== 1 || e.target.closest('.handle, [contenteditable="true"]')) return (swipe = null);
+  swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY };
+}, { passive: true });
+$('#lists-body').addEventListener('touchend', (e) => {
+  if (!swipe || busy) return;
+  const dx = e.changedTouches[0].clientX - swipe.x, dy = e.changedTouches[0].clientY - swipe.y;
+  swipe = null;
+  if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) / 2) return;
+  const n = lists.indexOf(curList()) + (dx < 0 ? 1 : -1);
+  if (lists[n]) selectList(lists[n].id, { dir: dx < 0 ? 1 : -1 });
+});
+
+let editing = null; // the list being edited in the dialog, or null for a new one
+function openListDialog(list) {
+  editing = list;
+  $('#listDlgTitle').textContent = list ? 'Breyta lista' : 'Nýr listi';
+  $('#listName').value = list ? list.name : '';
+  $('#listSave').textContent = list ? 'Vista' : 'Búa til';
+  $('#listDelete').hidden = !list || lists.length < 2;
+  $('#listErr').hidden = true;
+  $('#listDlg').showModal();
+  $('#listName').focus();
+}
+$('#listDlg').addEventListener('click', (e) => { if (e.target === $('#listDlg') || e.target.closest('[data-close]')) $('#listDlg').close(); });
+$('#listForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('#listName').value.trim();
+  if (!name) return;
+  try {
+    if (editing) {
+      await api('PATCH', `/api/lists/${editing.id}`, { name });
+      lists = lists.map((l) => (l.id === editing.id ? { ...l, name } : l));
+      render();
+    } else {
+      const l = await api('POST', '/api/lists', { name });
+      if (!lists.some((x) => x.id === l.id)) lists = [...lists, l];
+      selectList(l.id);
+    }
+    $('#listDlg').close();
+  } catch (err) { $('#listErr').textContent = err.message; $('#listErr').hidden = false; }
+});
+$('#listDelete').addEventListener('click', async () => {
+  const n = items.filter((i) => i.listId === editing.id).length;
+  if (!confirm(`Eyða listanum „${editing.name}“${n ? ` og ${n} atriðum á honum` : ''}?`)) return;
+  try {
+    await api('DELETE', `/api/lists/${editing.id}`);
+    const i = lists.findIndex((l) => l.id === editing.id);
+    lists = lists.filter((l) => l.id !== editing.id);
+    items = items.filter((x) => x.listId !== editing.id);
+    persist();
+    $('#listDlg').close();
+    selectList((lists[i] || lists[i - 1] || lists[0]).id);
+  } catch (err) { $('#listErr').textContent = err.message; $('#listErr').hidden = false; }
+});
+
 // ---------- Live sync ----------
 let es = null;
 function connect() {
   es = new EventSource('/api/events');
   es.onopen = () => { $('#status').hidden = true; };
-  es.onmessage = (e) => setItems(JSON.parse(e.data).items);
+  es.onmessage = (e) => setState(JSON.parse(e.data));
   es.onerror = async () => {
     $('#status').hidden = false;
     if (es.readyState === EventSource.CLOSED) {
@@ -252,7 +369,7 @@ $('#menuBtn').addEventListener('click', () => {
 $('#menu').addEventListener('click', (e) => { if (e.target === $('#menu') || e.target.closest('[data-close]')) $('#menu').close(); });
 $('#logoutBtn').addEventListener('click', async () => {
   await api('POST', '/api/auth/logout').catch(() => {});
-  try { localStorage.removeItem('items'); localStorage.removeItem('me'); } catch {}
+  try { localStorage.removeItem('state'); localStorage.removeItem('me'); } catch {}
   location.replace('/');
 });
 
@@ -323,6 +440,9 @@ $('#tokenForm').addEventListener('submit', (e) => {
 
 // ---------- Boot ----------
 function startApp() {
+  const want = new URLSearchParams(location.search).get('list'); // from a notification
+  if (want) { selectList(want, { quiet: true }); history.replaceState(null, '', '/'); }
+  if ('serviceWorker' in navigator) navigator.serviceWorker.addEventListener('message', (e) => { if (e.data && e.data.list) selectList(e.data.list); });
   show('app');
   $('#bell').hidden = false;
   $('#menuBtn').hidden = false;
