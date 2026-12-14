@@ -95,10 +95,15 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d
 
 Agent actions sync live and trigger notifications like anyone else's ("OpenClaw bætti við: Mjólk").
 
+## Updating a running server
+
+Every change comes with a prompt in `updates/` for the agent that runs the server. See `updates/README.md`.
+
 ## Files
 
 - `server.js` server + CLI
 - `auth.js` users, invites, passkeys, sessions, API tokens
 - `public/` app (index.html, app.js, style.css, sw.js, icons)
 - `scripts/icons.js` regenerates icons
+- `updates/` step-by-step update prompts for the server's agent
 - `data/` created at runtime: `db.json` (items, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
