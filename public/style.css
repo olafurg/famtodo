@@ -57,7 +57,7 @@ ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid
 
 .tabs { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; margin: 2px -16px 4px; padding: 4px 16px; scroll-padding: 0 16px; }
 .tabs::-webkit-scrollbar { display: none; }
-.tab { flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 15px; white-space: nowrap; }
+.tab { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; flex: none; display: flex; align-items: center; gap: 6px; padding: 7px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 15px; white-space: nowrap; }
 .tab.on { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 600; }
 .tab .count { font-size: 12px; min-width: 20px; padding: 1px 6px; border-radius: 999px; background: var(--bg); color: var(--muted); text-align: center; }
 .tab.on .count { background: rgba(255,255,255,.25); color: #fff; }
@@ -70,3 +70,5 @@ ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid
 @keyframes from-left { from { transform: translateX(-24px); opacity: .4; } }
 #listDlg .row input { flex: 1; }
 #listDelete { margin-top: 12px; }
+.tab.dragging { position: relative; z-index: 2; box-shadow: 0 6px 18px rgba(0,0,0,.2); transform-origin: center; }
+.tabs.sorting { overflow-x: hidden; touch-action: none; }

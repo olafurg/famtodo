@@ -197,11 +197,67 @@ function renderTabs() {
 
 $('#tabs').addEventListener('click', (e) => {
   const t = e.target.closest('.tab');
-  if (!t) return;
+  if (!t || tabDrag.justDropped) return;
   if (t.classList.contains('add')) return openListDialog(null);
   if (t.dataset.list === cur) return openListDialog(curList());
   selectList(t.dataset.list);
 });
+
+// Press and hold a chip, then drag sideways to reorder lists.
+// Holding first keeps a quick swipe free for scrolling the chip bar, and a tap for switching.
+const tabDrag = { timer: null, on: false, justDropped: false };
+$('#tabs').addEventListener('pointerdown', (e) => {
+  const chip = e.target.closest('.tab:not(.add)');
+  if (!chip || e.button > 0) return;
+  const bar = $('#tabs');
+  const start = { x: e.clientX, y: e.clientY };
+  let grab = 0;
+  const cleanup = () => {
+    clearTimeout(tabDrag.timer);
+    bar.removeEventListener('pointermove', move);
+    bar.removeEventListener('pointerup', up);
+    bar.removeEventListener('pointercancel', up);
+  };
+  const move = (ev) => {
+    if (!tabDrag.on) {
+      if (Math.hypot(ev.clientX - start.x, ev.clientY - start.y) > 8) cleanup(); // a scroll, not a hold
+      return;
+    }
+    chip.style.transform = '';
+    const others = [...bar.querySelectorAll('.tab:not(.add)')].filter((c) => c !== chip);
+    const before = others.find((c) => { const r = c.getBoundingClientRect(); return ev.clientX < r.left + r.width / 2; });
+    bar.insertBefore(chip, before || bar.querySelector('.add'));
+    chip.style.transform = `translateX(${ev.clientX - grab - chip.getBoundingClientRect().left}px)`;
+  };
+  const up = () => {
+    cleanup();
+    if (!tabDrag.on) return;
+    tabDrag.on = false; busy = false;
+    chip.style.transform = '';
+    chip.classList.remove('dragging');
+    bar.classList.remove('sorting');
+    tabDrag.justDropped = true; setTimeout(() => { tabDrag.justDropped = false; }, 0); // swallow the click
+    const ids = [...bar.querySelectorAll('.tab:not(.add)')].map((c) => c.dataset.list);
+    if (ids.join() === lists.map((l) => l.id).join()) return render();
+    lists = ids.map((id) => lists.find((l) => l.id === id));
+    persist(); render();
+    api('POST', '/api/lists/reorder', { ids });
+  };
+  tabDrag.timer = setTimeout(() => {
+    tabDrag.on = true; busy = true;
+    grab = start.x - chip.getBoundingClientRect().left;
+    chip.classList.add('dragging');
+    bar.classList.add('sorting');
+    try { bar.setPointerCapture(e.pointerId); } catch {}
+    if (navigator.vibrate) navigator.vibrate(10);
+  }, 350);
+  bar.addEventListener('pointermove', move);
+  bar.addEventListener('pointerup', up);
+  bar.addEventListener('pointercancel', up);
+});
+// While dragging, stop the browser from scrolling the bar or opening a long-press menu.
+$('#tabs').addEventListener('touchmove', (e) => { if (tabDrag.on) e.preventDefault(); }, { passive: false });
+$('#tabs').addEventListener('contextmenu', (e) => e.preventDefault());
 
 // Swipe sideways on the list to switch lists.
 let swipe = null;

@@ -253,6 +253,15 @@ const server = http.createServer(async (req, res) => {
       save(); broadcast();
       return send(res, 201, list);
     }
+    // Body: { ids: [...] } = list ids in the desired order.
+    if (p === '/api/lists/reorder' && req.method === 'POST') {
+      const { ids } = await readBody(req);
+      if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });
+      ids.forEach((id, n) => { const l = db.lists.find((x) => x.id === id); if (l) l.pos = n; });
+      save(); broadcast();
+      return send(res, 200, { ok: true });
+    }
+
     const lm = /^\/api\/lists\/(\w+)$/.exec(p);
     if (lm) {
       const list = db.lists.find((l) => l.id === lm[1]);
@@ -272,15 +281,6 @@ const server = http.createServer(async (req, res) => {
         return send(res, 200, { ok: true });
       }
     }
-    // Body: { ids: [...] } = list ids in the desired order.
-    if (p === '/api/lists/reorder' && req.method === 'POST') {
-      const { ids } = await readBody(req);
-      if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });
-      ids.forEach((id, n) => { const l = db.lists.find((x) => x.id === id); if (l) l.pos = n; });
-      save(); broadcast();
-      return send(res, 200, { ok: true });
-    }
-
     // ----- Items -----
     // ?list=<id or name> picks a list; without it JSON has every list's items, text is grouped by list.
     if (p === '/api/items' && req.method === 'GET') {

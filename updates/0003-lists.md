@@ -8,6 +8,7 @@ data in `/opt/famtodo/data`, public URL `https://todo.olafurg.com`). Apply 0001 
 
 - Everyone can create, rename and delete lists. Lists show as chips under the header. Tap a chip
   to switch, tap the active chip (⋯) to rename or delete, `+` for a new list, or swipe sideways to switch.
+  Press and hold a chip, then drag, to reorder lists.
 - On first start, `data/db.json` gets a `lists` array. All existing items go into a list named
   **"Listi"**, which can be renamed in the app.
 - Notifications are titled with the list name, and tapping one opens that list.
