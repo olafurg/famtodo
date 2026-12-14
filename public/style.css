@@ -5,6 +5,7 @@
   :root { --bg: #151917; --card: #1f2522; --ink: #e8ece9; --muted: #8a948f; --accent: #6fbf94; --line: #2e3531; --danger: #e07a6c; }
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html { touch-action: manipulation; } /* no double-tap zoom: taps register at once */
 html, body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
 body { max-width: 560px; margin: 0 auto; padding: env(safe-area-inset-top) 16px calc(24px + env(safe-area-inset-bottom)); }
 header { display: flex; align-items: center; gap: 8px; padding: 14px 0 8px; }
@@ -28,8 +29,23 @@ li.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(0,0,0,
 .text { flex: 1; min-width: 0; padding: 8px 4px; overflow-wrap: anywhere; outline: none; cursor: text; user-select: text; -webkit-user-select: text; }
 .text[contenteditable="true"] { background: var(--bg); border-radius: 8px; padding: 8px; }
 .done .text { color: var(--muted); text-decoration: line-through; }
-.del { color: var(--muted); padding: 8px 10px; font-size: 20px; }
+/* Item rows: .fg is the card, .bg the red "Eyða" strip revealed by swiping left. */
+li.item { display: block; position: relative; padding: 0; border: 0; background: none; }
+li.item .fg { position: relative; display: flex; align-items: center; gap: 2px; padding: 4px; background: var(--card); border: 1px solid var(--line); border-radius: 12px; touch-action: pan-y; transition: transform .16s ease-out; }
+li.item .bg { position: absolute; inset: 0; border-radius: 12px; background: var(--muted); color: #fff; font-weight: 600; display: flex; align-items: center; justify-content: flex-end; padding-right: 20px; opacity: 0; }
+li.item.swiping .bg { opacity: 1; }
+li.item.armed .bg { background: var(--danger); }
+li.item .handle { padding: 10px 8px 10px 6px; font-size: 16px; opacity: .55; }
+.del { display: none; color: var(--muted); padding: 8px 10px; font-size: 20px; }
 .del:hover { color: var(--danger); }
+@media (hover: hover) and (pointer: fine) { li.item:hover .del { display: block; } } /* mouse: × on hover; touch: swipe */
+#toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 10;
+  display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; border-radius: 12px; background: var(--ink); color: var(--bg);
+  box-shadow: 0 6px 20px rgba(0,0,0,.25); max-width: calc(100vw - 32px); font-size: 15px; }
+#toast[hidden] { display: none; }
+#toastText { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#undoBtn { color: var(--accent); font-weight: 700; padding: 4px 8px; flex: none; }
+@media (prefers-color-scheme: dark) { #undoBtn { color: #2f6f4f; } }
 #done li { opacity: .85; }
 #empty, #hint { color: var(--muted); text-align: center; }
 #hint { font-size: 14px; margin-top: 24px; }
@@ -70,9 +86,5 @@ ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid
 #listRows .edit { color: var(--muted); padding: 8px 10px; font-size: 18px; }
 #newList { width: 100%; margin-top: 6px; }
 #lists-body { min-height: 50vh; }
-#lists-body.from-right { animation: from-right .2s ease-out; }
-#lists-body.from-left { animation: from-left .2s ease-out; }
-@keyframes from-right { from { transform: translateX(24px); opacity: .4; } }
-@keyframes from-left { from { transform: translateX(-24px); opacity: .4; } }
 #listDlg .row input { flex: 1; }
 #listDelete { margin-top: 12px; }

@@ -1,4 +1,4 @@
-const CACHE = 'famtodo-v5';
+const CACHE = 'famtodo-v6';
 const SHELL = ['/', '/icon-192.png'];
 
 self.addEventListener('install', (e) => {
