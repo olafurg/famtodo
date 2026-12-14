@@ -9,6 +9,7 @@ try { cur = localStorage.getItem('list'); localStorage.removeItem('items'); } ca
 let me = null;      // { id, name, admin } once signed in
 let busy = false;    // editing or dragging: hold off re-rendering
 let pending = false; // a server update arrived while busy
+let pressing = false; // a finger/button is down: re-rendering now would swallow the tap
 
 async function api(method, path, body) {
   const res = await fetch(path, {
@@ -26,7 +27,7 @@ function persist() { try { localStorage.setItem('state', JSON.stringify({ lists,
 function setItems(next) {
   items = next;
   persist();
-  if (busy) pending = true; else render();
+  if (busy || pressing) pending = true; else render();
 }
 function setState(data) {
   lists = data.lists;
@@ -39,7 +40,7 @@ function render() {
   const list = curList();
   if (list && list.id !== cur) selectList(list.id, { quiet: true });
   renderLists();
-  const mine = items.filter((i) => list && i.listId === list.id);
+  const mine = items.filter((i) => list && i.listId === list.id && !hiddenIds.has(i.id));
   const active = mine.filter((i) => !i.done);
   const done = mine.filter((i) => i.done);
   $('#active').replaceChildren(...active.map(row));
@@ -48,14 +49,18 @@ function render() {
   $('#doneTitle').hidden = done.length === 0;
 }
 
+// .bg is what shows behind the row while it is swiped away.
 function row(item) {
   const li = document.createElement('li');
   li.dataset.id = item.id;
-  if (item.done) li.className = 'done';
-  li.innerHTML = `${item.done ? '' : '<span class="handle" aria-label="Draga">⋮⋮</span>'}
-    <button class="check" aria-label="${item.done ? 'Taka af' : 'Klára'}"><span>${item.done ? '✓' : ''}</span></button>
-    <span class="text"></span>
-    <button class="del" aria-label="Eyða" title="Eyða">×</button>`;
+  li.className = 'item' + (item.done ? ' done' : '');
+  li.innerHTML = `<div class="bg" aria-hidden="true">Eyða</div>
+    <div class="fg">
+      <button class="check" aria-label="${item.done ? 'Taka af' : 'Klára'}"><span>${item.done ? '✓' : ''}</span></button>
+      <span class="text"></span>
+      <button class="del" aria-label="Eyða" title="Eyða">×</button>
+      ${item.done ? '' : '<span class="handle" aria-label="Draga" title="Draga til að raða">⋮⋮</span>'}
+    </div>`;
   li.querySelector('.text').textContent = item.text;
   return li;
 }
@@ -77,7 +82,7 @@ $('#add').addEventListener('submit', async (e) => {
 
 document.addEventListener('click', (e) => {
   const li = e.target.closest('#active li, #done li');
-  if (!li) return;
+  if (!li || Date.now() < noClickUntil) return;
   const id = li.dataset.id;
   const item = items.find((i) => i.id === id);
   if (!item) return;
@@ -89,8 +94,7 @@ document.addEventListener('click', (e) => {
     setItems(done ? [...rest.filter((i) => !i.done), updated, ...rest.filter((i) => i.done)] : [updated, ...rest]);
     api('PATCH', `/api/items/${id}`, { done });
   } else if (e.target.closest('.del')) {
-    setItems(items.filter((i) => i !== item));
-    api('DELETE', `/api/items/${id}`);
+    removeItem(id);
   } else if (e.target.closest('.text')) {
     startEdit(li, item);
   }
@@ -122,6 +126,86 @@ function startEdit(li, item) {
   el.addEventListener('blur', onBlur);
   el.addEventListener('keydown', onKey);
 }
+
+// ---------- Delete with undo ----------
+// A deleted item disappears at once but is only deleted on the server after 5 s, so "Afturkalla" can bring it back.
+const hiddenIds = new Set();
+let undo = null; // { item, timer }
+function removeItem(id) {
+  const item = items.find((i) => i.id === id);
+  if (!item || id === 'tmp') return;
+  commitDelete();
+  hiddenIds.add(id);
+  render();
+  undo = { item, timer: setTimeout(commitDelete, 5000) };
+  $('#toastText').textContent = `„${item.text}“ eytt`;
+  $('#toast').hidden = false;
+}
+function commitDelete() {
+  if (!undo) return;
+  clearTimeout(undo.timer);
+  const { item } = undo;
+  undo = null;
+  $('#toast').hidden = true;
+  hiddenIds.delete(item.id);
+  setItems(items.filter((i) => i.id !== item.id));
+  fetch(`/api/items/${item.id}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+}
+$('#undoBtn').addEventListener('click', () => {
+  if (!undo) return;
+  clearTimeout(undo.timer);
+  hiddenIds.delete(undo.item.id);
+  undo = null;
+  $('#toast').hidden = true;
+  render();
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) commitDelete(); }); // app closed: delete for real
+
+// ---------- Swipe left to delete (touch) ----------
+let sw = null, noClickUntil = 0;
+addEventListener('pointerdown', () => { pressing = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) {
+  // Render a moment later, so the click that follows the tap lands on the row it started on.
+  addEventListener(t, () => { pressing = false; setTimeout(() => { if (pending && !busy && !pressing) render(); }, 60); }, true);
+}
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'touch' || busy || sw) return;
+  const li = e.target.closest('#active li, #done li');
+  if (!li || e.target.closest('.handle, [contenteditable="true"]')) return;
+  sw = { li, fg: li.querySelector('.fg'), id: e.pointerId, x: e.clientX, y: e.clientY, on: false };
+});
+addEventListener('pointermove', (e) => {
+  if (!sw || e.pointerId !== sw.id) return;
+  const dx = e.clientX - sw.x, dy = e.clientY - sw.y;
+  if (!sw.on) {
+    if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { sw = null; return; } // scrolling
+    if (dx > -10 || Math.abs(dx) < Math.abs(dy)) return;
+    sw.on = true; busy = true;
+    sw.li.classList.add('swiping');
+    sw.fg.style.transition = 'none';
+  }
+  const x = Math.min(0, dx);
+  sw.fg.style.transform = `translateX(${x}px)`;
+  sw.li.classList.toggle('armed', -x > sw.li.offsetWidth * 0.35);
+});
+function swipeEnd(e) {
+  if (!sw || e.pointerId !== sw.id) return;
+  const s = sw;
+  sw = null;
+  if (!s.on) return;
+  noClickUntil = Date.now() + 400;
+  s.fg.style.transition = '';
+  if (e.type === 'pointerup' && s.li.classList.contains('armed')) {
+    s.fg.style.transform = 'translateX(-110%)';
+    setTimeout(() => { busy = false; removeItem(s.li.dataset.id); }, 160);
+  } else {
+    s.fg.style.transform = '';
+    s.li.classList.remove('armed');
+    setTimeout(() => { s.li.classList.remove('swiping'); busy = false; if (pending) render(); }, 160);
+  }
+}
+addEventListener('pointerup', swipeEnd);
+addEventListener('pointercancel', swipeEnd);
 
 // ---------- Drag to reorder by the ⋮⋮ handle (pointer events: touch and mouse) ----------
 function sortable(ul, onDrop) {
@@ -167,17 +251,11 @@ sortable($('#active'), (ids) => {
 
 // ---------- Lists ----------
 // The list on screen is the page title. All lists live in a drawer (☰ or tap the title).
-function selectList(id, { quiet = false, dir = 0 } = {}) {
+function selectList(id, { quiet = false } = {}) {
+  if (undo && id !== cur) commitDelete();
   cur = id;
   try { localStorage.setItem('list', id); } catch {}
-  if (quiet) return;
-  render();
-  if (dir) { // little slide in the direction of the swipe
-    const body = $('#lists-body');
-    body.classList.remove('from-left', 'from-right');
-    void body.offsetWidth;
-    body.classList.add(dir > 0 ? 'from-right' : 'from-left');
-  }
+  if (!quiet) render();
 }
 
 function renderLists() {
@@ -189,9 +267,9 @@ function renderLists() {
     const li = document.createElement('li');
     li.dataset.id = l.id;
     if (l === list) li.className = 'on';
-    li.innerHTML = `<span class="handle" aria-label="Draga">⋮⋮</span>
-      <button class="pick"><span class="name"></span><span class="count"></span></button>
-      <button class="edit" aria-label="Breyta lista" title="Breyta">⋯</button>`;
+    li.innerHTML = `<button class="pick"><span class="name"></span><span class="count"></span></button>
+      <button class="edit" aria-label="Breyta lista" title="Breyta">⋯</button>
+      <span class="handle" aria-label="Draga" title="Draga til að raða">⋮⋮</span>`;
     li.querySelector('.name').textContent = l.name;
     li.querySelector('.count').textContent = open || '';
     return li;
@@ -214,21 +292,6 @@ sortable($('#listRows'), (ids) => {
   lists = ids.map((id) => lists.find((l) => l.id === id));
   persist(); render();
   api('POST', '/api/lists/reorder', { ids });
-});
-
-// Swipe sideways on the list to switch lists.
-let swipe = null;
-$('#lists-body').addEventListener('touchstart', (e) => {
-  if (busy || e.touches.length !== 1 || e.target.closest('.handle, [contenteditable="true"]')) return (swipe = null);
-  swipe = { x: e.touches[0].clientX, y: e.touches[0].clientY };
-}, { passive: true });
-$('#lists-body').addEventListener('touchend', (e) => {
-  if (!swipe || busy) return;
-  const dx = e.changedTouches[0].clientX - swipe.x, dy = e.changedTouches[0].clientY - swipe.y;
-  swipe = null;
-  if (Math.abs(dx) < 70 || Math.abs(dy) > Math.abs(dx) / 2) return;
-  const n = lists.indexOf(curList()) + (dx < 0 ? 1 : -1);
-  if (lists[n]) selectList(lists[n].id, { dir: dx < 0 ? 1 : -1 });
 });
 
 let editing = null; // the list being edited in the dialog, or null for a new one
