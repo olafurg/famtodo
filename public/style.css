@@ -38,7 +38,11 @@ li.item.armed .bg { background: var(--danger); }
 li.item .handle { padding: 10px 8px 10px 6px; font-size: 16px; opacity: .55; }
 .del { display: none; color: var(--muted); padding: 8px 10px; font-size: 20px; }
 .del:hover { color: var(--danger); }
-@media (hover: hover) and (pointer: fine) { li.item:hover .del { display: block; } } /* mouse: × on hover; touch: swipe */
+/* mouse: × always takes its space (so rows don't jump) but only shows on hover/focus; touch: swipe */
+@media (hover: hover) and (pointer: fine) {
+  .del { display: block; visibility: hidden; }
+  li.item:hover .del, .del:focus-visible { visibility: visible; }
+}
 #toast { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 10;
   display: flex; align-items: center; gap: 14px; padding: 10px 10px 10px 16px; border-radius: 12px; background: var(--ink); color: var(--bg);
   box-shadow: 0 6px 20px rgba(0,0,0,.25); max-width: calc(100vw - 32px); font-size: 15px; }
