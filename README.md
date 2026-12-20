@@ -37,6 +37,15 @@ Each list is **open** or **closed** (asked when you create it; new lists start c
   (for an open list, the oldest user who has it). A closed list with nobody left is deleted.
 - Lists from before sharing became open, owned by whoever created them (by name), else by the admins.
 
+## Sorting
+
+⇅ in the header picks how the list on screen is sorted, for everyone on it: own order (drag with ⋮⋮, the default),
+A–Ö (Icelandic order, case ignored), date added, or date last edited, each ascending or descending.
+A sort stays on: new and edited items land in place, and drag handles hide. Switching back to own order
+restores it as it was. "Afturkalla" in the toast undoes a sort change for 5 s.
+Date added counts re-adding a checked-off item; date edited is the last text change (else date added).
+Checked-off items stay newest first.
+
 ```sh
 node server.js invite "Anna" [--admin]   # new user + link, or a new link for an existing user
 node server.js users                     # list users
@@ -106,20 +115,20 @@ A token acts as its user: it sees and changes exactly the lists that user can. A
 | GET | `/api/lists` | | your lists: `open` (true/false), `role` (`owner`/`member`), `owners`, `members` (user ids), `openItems` = unchecked count |
 | GET | `/api/people` | | every user's id and name |
 | POST | `/api/lists` | `{"name":"Innkaup","open":false}` | new list, you own it (closed unless `"open":true`) |
-| PATCH | `/api/lists/:id` | `{"name":"..."}`, `{"open":true}` | rename; open or close (owners) |
+| PATCH | `/api/lists/:id` | `{"name":"..."}`, `{"open":true}`, `{"sort":{"by":"alpha","dir":"asc"}}` | rename; open or close (owners); sort for everyone: `by` is `alpha`, `added` or `edited`, `dir` `asc` or `desc`; `"sort":null` = own order |
 | DELETE | `/api/lists/:id` | | delete list and its items (owners) |
 | POST | `/api/lists/:id/leave` | | leave (hides an open list); not the last owner |
 | POST | `/api/lists/:id/join` | | rejoin an open list you left |
 | PUT | `/api/lists/:id/people/:userId` | `{"role":"owner"}`, `{"role":"member"}` | add someone or change their role (owners) |
 | DELETE | `/api/lists/:id/people/:userId` | | take someone off a closed list (owners) |
 | POST | `/api/lists/reorder` | `{"ids":[...]}` | set your own list order |
-| GET | `/api/items?list=Innkaup` | | one list's items (active first, then done) |
+| GET | `/api/items?list=Innkaup` | | one list's items (active first in the list's sort, then done) |
 | GET | `/api/items` | | all your lists and their items |
 | GET | `/api/items?format=text[&list=...]` | | `[ ] text  (id)` lines, grouped under `# List` without `list` |
 | POST | `/api/items` | `{"text":"Mjólk","list":"Innkaup"}` | add (goes to top; a matching done item on that list is unchecked instead) |
 | PATCH | `/api/items/:id` | `{"done":true}`, `{"text":"..."}`, `{"list":"..."}` | check, uncheck, edit, move to another list |
 | DELETE | `/api/items/:id` | | delete |
-| POST | `/api/reorder` | `{"ids":[...]}` | set order of a list's active items |
+| POST | `/api/reorder` | `{"ids":[...]}` | set own order of a list's active items (shows when the list isn't sorted) |
 
 ```sh
 curl -s -H "Authorization: Bearer $TOKEN" localhost:8080/api/items?format=text

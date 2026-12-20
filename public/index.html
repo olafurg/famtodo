@@ -20,6 +20,7 @@
     <button id="drawerBtn" class="icon" title="Listar" aria-label="Listar" hidden>☰</button>
     <h1 id="title">Fam Todo</h1>
     <span id="status" hidden>Ótengt</span>
+    <button id="sortBtn" class="icon" title="Raða" aria-label="Raða" hidden>⇅</button>
     <button id="bell" class="icon" title="Tilkynningar" aria-label="Tilkynningar" hidden>🔕</button>
     <button id="menuBtn" class="icon" title="Aðgangur" aria-label="Aðgangur" hidden>👤</button>
   </header>
@@ -49,6 +50,14 @@
     <ul id="otherRows"></ul>
   </dialog>
 
+  <dialog id="sortDlg" aria-label="Raða lista">
+    <header><h2>Raða lista</h2><button class="icon" data-close aria-label="Loka">×</button></header>
+    <p class="small">Gildir fyrir alla á listanum.</p>
+    <button class="sortopt" data-by="manual"><b>Eigin röð</b><span class="small">Dregið til með ⋮⋮</span></button>
+    <div class="sortrow"><b>Stafrófsröð</b><span class="seg"><button data-by="alpha" data-dir="asc">A–Ö</button><button data-by="alpha" data-dir="desc">Ö–A</button></span></div>
+    <div class="sortrow"><b>Bætt við</b><span class="seg"><button data-by="added" data-dir="desc">Nýjast fyrst</button><button data-by="added" data-dir="asc">Elst fyrst</button></span></div>
+    <div class="sortrow"><b>Síðast breytt</b><span class="seg"><button data-by="edited" data-dir="desc">Nýjast fyrst</button><button data-by="edited" data-dir="asc">Elst fyrst</button></span></div>
+  </dialog>
   <dialog id="listDlg">
     <form id="listForm" autocomplete="off">
       <header><h2 id="listDlgTitle">Nýr listi</h2><button type="button" class="icon" data-close aria-label="Loka">×</button></header>

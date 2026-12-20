@@ -147,11 +147,32 @@ function findList(ref, uid) {
 }
 // What a client gets for a list: no `left`, plus the caller's role.
 function listView(l, uid) {
-  return { id: l.id, name: l.name, open: l.open, by: l.by, createdAt: l.createdAt, owners: l.owners, members: l.open ? [] : l.members, role: isOwner(l, uid) ? 'owner' : canSee(l, uid) ? 'member' : null };
+  return { id: l.id, name: l.name, open: l.open, by: l.by, createdAt: l.createdAt, owners: l.owners, members: l.open ? [] : l.members, sort: l.sort || null, role: isOwner(l, uid) ? 'owner' : canSee(l, uid) ? 'member' : null };
+}
+// A list's sort mode, shared by everyone on it: none (manual order, by drag) or { by, dir }.
+// by: alpha (Icelandic a-ö, case ignored), added (when added, or re-added), edited (last text edit,
+// else when added). The manual order (pos) is kept while sorted, so switching back restores it.
+// Keep in step with byMode in public/app.js.
+const SORTS = ['alpha', 'added', 'edited'];
+const collator = new Intl.Collator('is', { sensitivity: 'base', numeric: true });
+const addedAt = (i) => i.addedAt || i.createdAt || 0;
+const SORT_KEYS = { alpha: (a, b) => collator.compare(a.text, b.text), added: (a, b) => addedAt(a) - addedAt(b), edited: (a, b) => (a.editedAt || addedAt(a)) - (b.editedAt || addedAt(b)) };
+function byMode(sort) {
+  if (!sort) return (a, b) => a.pos - b.pos;
+  const k = SORT_KEYS[sort.by], d = sort.dir === 'desc' ? -1 : 1;
+  return (a, b) => d * k(a, b) || a.pos - b.pos;
+}
+function cleanSort(s) {
+  if (s === null || s === 'manual' || (s && s.by === 'manual')) return undefined;
+  if (!s || !SORTS.includes(s.by)) throw Object.assign(new Error(`sort.by: ${SORTS.join(', ')} eða manual`), { status: 400 });
+  return { by: s.by, dir: s.dir === 'desc' ? 'desc' : 'asc' };
 }
 function sorted(listIds) {
   const its = db.items.filter((i) => listIds.includes(i.listId));
-  const active = its.filter((i) => !i.done).sort((a, b) => a.pos - b.pos);
+  const active = listIds.flatMap((id) => {
+    const l = db.lists.find((x) => x.id === id);
+    return its.filter((i) => !i.done && i.listId === id).sort(byMode(l && l.sort));
+  });
   const done = its.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
   return [...active, ...done];
 }
@@ -365,10 +386,11 @@ const server = http.createServer(async (req, res) => {
       const list = db.lists.find((l) => l.id === lm[1] && canSee(l, uid));
       if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
       const done = () => { save(); broadcast(); return send(res, 200, listView(list, uid)); };
-      // Body: { name?, open? }. Anyone on the list can rename; only owners open or close it.
+      // Body: { name?, open?, sort? }. Anyone on the list can rename or sort; only owners open or close it.
       if (!lm[2] && req.method === 'PATCH') {
         const b = await readBody(req);
         if (b.name !== undefined) list.name = cleanListName(b.name, uid, list);
+        if (b.sort !== undefined) { const s = cleanSort(b.sort); if (s) list.sort = s; else delete list.sort; }
         if (typeof b.open === 'boolean' && b.open !== list.open) {
           if (!isOwner(list, uid)) throw roleErr();
           // Closing keeps everyone who had it in their drawer; opening gives it to everyone.
@@ -460,7 +482,7 @@ const server = http.createServer(async (req, res) => {
       // Re-adding something already checked off on that list just unchecks it (moved to the top) instead of duplicating it.
       const old = db.items.find((i) => i.listId === list.id && i.done && lower(i.text) === lower(t));
       if (old) {
-        Object.assign(old, { done: false, doneAt: null, pos: topPos(list.id) });
+        Object.assign(old, { done: false, doneAt: null, pos: topPos(list.id), addedAt: Date.now() });
         save(); broadcast();
         notify(me.id, list, `${me.name} bætti við: ${old.text}`);
         return send(res, 200, old);
@@ -484,7 +506,10 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'PATCH') {
         const b = await readBody(req);
-        if (typeof b.text === 'string' && b.text.trim()) item.text = b.text.trim().slice(0, 500);
+        if (typeof b.text === 'string' && b.text.trim() && b.text.trim().slice(0, 500) !== item.text) {
+          item.text = b.text.trim().slice(0, 500);
+          item.editedAt = Date.now();
+        }
         if (b.list !== undefined) {
           const to = findList(b.list, uid);
           if (!to) return send(res, 404, { error: 'Listinn fannst ekki' });

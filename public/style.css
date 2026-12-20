@@ -109,3 +109,16 @@ ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid
 #listPeople .actions { margin: 0; }
 #personPick { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
 .row.end { margin-top: 16px; justify-content: space-between; }
+
+/* Sorting: ⇅ in the header (accent when the list is sorted), and a small picker dialog. */
+#sortBtn.on { color: var(--accent); background: var(--bg); }
+#active.sorted .handle { display: none; } /* sorted: the order isn't yours to drag */
+#sortDlg { width: min(380px, calc(100vw - 24px)); }
+#sortDlg > .small { margin: 2px 0 10px; }
+#sortDlg .sortopt, #sortDlg .sortrow { width: 100%; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 10px;
+  padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: 10px; text-align: left; }
+#sortDlg .sortopt.on { border-color: var(--accent); box-shadow: inset 3px 0 0 var(--accent); }
+#sortDlg .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+#sortDlg .seg button { font-size: 14px; padding: 6px 10px; }
+#sortDlg .seg button + button { border-left: 1px solid var(--line); }
+#sortDlg .seg button.on { background: var(--accent); color: #fff; font-weight: 600; }
