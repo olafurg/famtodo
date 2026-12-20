@@ -15,9 +15,8 @@ You are updating the Fam Todo server on this Debian machine. Same install facts 
 - API: `PATCH /api/lists/:id` accepts `{"sort": {...}}` or `{"sort": null}` (see README).
 - Older server versions ignore the new fields, so rolling back is safe.
 
-**Already applied?** If `grep -c "cleanSort" /opt/famtodo/server.js` prints 1 or more and
-`systemctl show famtodo -p ActiveEnterTimestamp` is later than the file's commit time
-(`git -C /opt/famtodo log -1 --format=%cd -- server.js`), skip to "Verify".
+**Already applied?** If `curl -s http://127.0.0.1:8080/ | grep -c sortBtn` prints 1, the running server
+has it: skip to "Verify".
 
 ## Precautions
 
