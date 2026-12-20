@@ -48,8 +48,15 @@ function render() {
   $('#noLists').hidden = !!list;
   $('#add').hidden = $('#lists-body').hidden = !list;
   const mine = items.filter((i) => list && i.listId === list.id && !hiddenIds.has(i.id));
+  const sort = list && list.sort;
+  // Sorted lists are sorted here too, so items added or edited on this device land in place at once.
   const active = mine.filter((i) => !i.done);
+  if (sort) active.sort(byMode(sort));
   const done = mine.filter((i) => i.done);
+  $('#active').classList.toggle('sorted', !!sort);
+  $('#sortBtn').hidden = !list || $('#app').hidden;
+  $('#sortBtn').classList.toggle('on', !!sort);
+  $('#sortBtn').title = sort ? `Raðað: ${sortLabel(sort)}` : 'Raða';
   $('#active').replaceChildren(...active.map(row));
   $('#done').replaceChildren(...done.map(row));
   $('#empty').hidden = active.length > 0;
@@ -83,7 +90,7 @@ $('#add').addEventListener('submit', async (e) => {
   const list = curList().id;
   const lc = text.toLocaleLowerCase('is');
   const old = items.find((i) => i.listId === list && i.done && i.text.toLocaleLowerCase('is') === lc);
-  setItems(old ? [{ ...old, done: false }, ...items.filter((i) => i !== old)] : [{ id: 'tmp', listId: list, text, done: false }, ...items]);
+  setItems(old ? [{ ...old, done: false, addedAt: Date.now() }, ...items.filter((i) => i !== old)] : [{ id: 'tmp', listId: list, text, done: false, createdAt: Date.now() }, ...items]);
   try { await api('POST', '/api/items', { text, list }); } catch { input.value = text; }
 });
 
@@ -121,6 +128,7 @@ function startEdit(li, item) {
     const text = el.textContent.trim();
     if (saveIt && text && text !== item.text) {
       item.text = text;
+      item.editedAt = Date.now();
       api('PATCH', `/api/items/${item.id}`, { text });
     } else el.textContent = item.text;
     if (pending) render();
@@ -134,39 +142,91 @@ function startEdit(li, item) {
   el.addEventListener('keydown', onKey);
 }
 
-// ---------- Delete with undo ----------
-// A deleted item disappears at once but is only deleted on the server after 5 s, so "Afturkalla" can bring it back.
-const hiddenIds = new Set();
-let undo = null; // { item, timer }
-function removeItem(id) {
-  const item = items.find((i) => i.id === id);
-  if (!item || id === 'tmp') return;
-  commitDelete();
-  hiddenIds.add(id);
-  render();
-  undo = { item, timer: setTimeout(commitDelete, 5000) };
-  $('#toastText').textContent = `„${item.text}“ eytt`;
+// ---------- Undo ----------
+// One undoable action at a time, shown in the toast for 5 s. A new one, switching lists or closing
+// the app commits the pending one. commit() makes it final, revert() takes it back.
+let undo = null; // { commit, revert, timer }
+function offerUndo(text, commit, revert) {
+  commitUndo();
+  undo = { commit, revert, timer: setTimeout(commitUndo, 5000) };
+  $('#toastText').textContent = text;
   $('#toast').hidden = false;
 }
-function commitDelete() {
+function commitUndo() {
   if (!undo) return;
-  clearTimeout(undo.timer);
-  const { item } = undo;
+  const { commit, timer } = undo;
+  clearTimeout(timer);
   undo = null;
   $('#toast').hidden = true;
-  hiddenIds.delete(item.id);
-  setItems(items.filter((i) => i.id !== item.id));
-  fetch(`/api/items/${item.id}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+  commit();
 }
 $('#undoBtn').addEventListener('click', () => {
   if (!undo) return;
-  clearTimeout(undo.timer);
-  hiddenIds.delete(undo.item.id);
+  const { revert, timer } = undo;
+  clearTimeout(timer);
   undo = null;
   $('#toast').hidden = true;
-  render();
+  revert();
 });
-document.addEventListener('visibilitychange', () => { if (document.hidden) commitDelete(); }); // app closed: delete for real
+document.addEventListener('visibilitychange', () => { if (document.hidden) commitUndo(); }); // app closed: make it final
+
+// A deleted item disappears at once but is only deleted on the server after 5 s, so "Afturkalla" can bring it back.
+const hiddenIds = new Set();
+function removeItem(id) {
+  const item = items.find((i) => i.id === id);
+  if (!item || id === 'tmp') return;
+  commitUndo();
+  hiddenIds.add(id);
+  render();
+  offerUndo(`„${item.text}“ eytt`, () => {
+    hiddenIds.delete(item.id);
+    setItems(items.filter((i) => i.id !== item.id));
+    fetch(`/api/items/${item.id}`, { method: 'DELETE', keepalive: true }).catch(() => {});
+  }, () => { hiddenIds.delete(item.id); render(); });
+}
+
+// ---------- Sorting ----------
+// A list's sort mode is shared by everyone on it: null (own order, by drag) or { by, dir }.
+// Keep byMode in step with server.js. While sorted, the own order is kept, so switching back restores it.
+const collator = new Intl.Collator('is', { sensitivity: 'base', numeric: true });
+const addedAt = (i) => i.addedAt || i.createdAt || 0;
+const SORT_KEYS = { alpha: (a, b) => collator.compare(a.text, b.text), added: (a, b) => addedAt(a) - addedAt(b), edited: (a, b) => (a.editedAt || addedAt(a)) - (b.editedAt || addedAt(b)) };
+function byMode(sort) {
+  const k = SORT_KEYS[sort.by], d = sort.dir === 'desc' ? -1 : 1;
+  return (a, b) => d * k(a, b) || (a.pos ?? 0) - (b.pos ?? 0);
+}
+const SORT_NAMES = { alpha: 'Stafrófsröð', added: 'Bætt við', edited: 'Síðast breytt' };
+const DIR_NAMES = { alpha: { asc: 'A–Ö', desc: 'Ö–A' }, added: { asc: 'Elst fyrst', desc: 'Nýjast fyrst' }, edited: { asc: 'Elst fyrst', desc: 'Nýjast fyrst' } };
+const sortLabel = (s) => s ? (s.by === 'alpha' ? DIR_NAMES.alpha[s.dir] : `${SORT_NAMES[s.by]}, ${DIR_NAMES[s.by][s.dir].toLowerCase()}`) : 'Eigin röð';
+const sameSort = (a, b) => (a ? a.by + a.dir : '') === (b ? b.by + b.dir : '');
+
+function renderSortDialog() {
+  const s = curList() && curList().sort;
+  for (const b of document.querySelectorAll('#sortDlg [data-by]')) {
+    const mine = b.dataset.by === 'manual' ? !s : !!s && s.by === b.dataset.by && s.dir === b.dataset.dir;
+    b.classList.toggle('on', mine);
+    b.setAttribute('aria-pressed', mine);
+  }
+}
+function setSort(listId, sort) {
+  lists = lists.map((l) => (l.id === listId ? { ...l, sort } : l));
+  persist(); render();
+  return api('PATCH', `/api/lists/${listId}`, { sort });
+}
+$('#sortBtn').addEventListener('click', () => { renderSortDialog(); $('#sortDlg').showModal(); });
+$('#sortDlg').addEventListener('click', (e) => {
+  if (e.target === $('#sortDlg') || e.target.closest('[data-close]')) return $('#sortDlg').close();
+  const b = e.target.closest('[data-by]');
+  const list = curList();
+  if (!b || !list) return;
+  const next = b.dataset.by === 'manual' ? null : { by: b.dataset.by, dir: b.dataset.dir };
+  const prev = list.sort || null;
+  $('#sortDlg').close();
+  if (sameSort(prev, next)) return;
+  const id = list.id;
+  setSort(id, next).catch((err) => { alert(err.message); setSort(id, prev); });
+  offerUndo(`Raðað: ${sortLabel(next)}`, () => {}, () => setSort(id, prev).catch(() => {}));
+});
 
 // ---------- Swipe left to delete (touch) ----------
 let sw = null, noClickUntil = 0;
@@ -259,7 +319,7 @@ sortable($('#active'), (ids) => {
 // ---------- Lists ----------
 // The list on screen is the page title. All lists live in a drawer (☰ or tap the title).
 function selectList(id, { quiet = false } = {}) {
-  if (undo && id !== cur) commitDelete();
+  if (undo && id !== cur) commitUndo();
   cur = id;
   try { localStorage.setItem('list', id); } catch {}
   if (!quiet) render();
@@ -486,6 +546,7 @@ function showLogin() {
   $('#bell').hidden = true;
   $('#menuBtn').hidden = true;
   $('#drawerBtn').hidden = true;
+  $('#sortBtn').hidden = true;
   $('#title').textContent = 'Fam Todo';
   if (!WA.browserSupportsWebAuthn()) return err($('#loginErr'), new Error('Þessi vafri styður ekki aðgangslykla.'));
   prepLogin();
