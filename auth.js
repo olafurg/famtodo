@@ -141,14 +141,34 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
   }
 
   // ---------- API tokens (for agents; passkeys need a human) ----------
-  function createToken(name) {
+  // A token acts as a user (`userId`): it sees and changes exactly the lists that user can.
+  // Tokens without a user (made before list sharing) only reach open lists.
+  function createToken(name, userId) {
     name = cleanName(name);
     if (!name) throw httpError(400, 'Nafn vantar');
     const token = 'ft_' + random(32);
-    change((a) => { a.tokens[hash(token)] = { id: newId(), name, createdAt: Date.now() }; });
+    change((a) => {
+      if (userId && !a.users[userId]) throw httpError(404, 'Notandi fannst ekki');
+      a.tokens[hash(token)] = { id: newId(), name, createdAt: Date.now(), userId: userId || null };
+    });
     return token;
   }
-  const listTokens = () => Object.values(load().tokens).sort((x, y) => x.createdAt - y.createdAt);
+  const listTokens = () => {
+    const a = load();
+    return Object.values(a.tokens).sort((x, y) => x.createdAt - y.createdAt)
+      .map((t) => ({ ...t, userName: (a.users[t.userId] || {}).name || null }));
+  };
+  // Just ids and names, oldest first: enough for picking list members.
+  const people = () => Object.values(load().users).sort((x, y) => x.createdAt - y.createdAt).map((u) => ({ id: u.id, name: u.name, admin: !!u.admin, createdAt: u.createdAt }));
+  // Point an existing token at a user (or at none, with userId null).
+  function setTokenUser(idOrName, userId) {
+    return change((a) => {
+      if (userId && !a.users[userId]) throw httpError(404, 'Notandi fannst ekki');
+      let n = 0;
+      for (const t of Object.values(a.tokens)) if (t.id === idOrName || t.name === idOrName) { t.userId = userId || null; n++; }
+      return n;
+    });
+  }
   function removeToken(idOrName) {
     return change((a) => {
       let n = 0;
@@ -158,13 +178,14 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
   }
 
   // ---------- Request identity ----------
-  // Returns { id, name, admin, kind: 'user' | 'token' } or null.
+  // Returns { id, name, admin, kind: 'user' | 'token', uid } or null. uid is the user whose lists
+  // this identity sees: the user itself, or the user a token acts as (null if none).
   function identify(req) {
     const a = load();
     const h = req.headers.authorization;
     if (h && h.startsWith('Bearer ')) {
       const t = a.tokens[hash(h.slice(7).trim())];
-      return t ? { id: 't:' + t.id, name: t.name, admin: false, kind: 'token' } : null;
+      return t ? { id: 't:' + t.id, name: t.name, admin: false, kind: 'token', uid: a.users[t.userId] ? t.userId : null } : null;
     }
     const m = /(?:^|;\s*)s=([^;]+)/.exec(req.headers.cookie || '');
     if (!m) return null;
@@ -173,7 +194,7 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
     const u = s && a.users[s.userId];
     if (!u || s.expiresAt < Date.now()) return null;
     if (Date.now() - s.lastSeen > DAY) change((b) => { if (b.sessions[sh]) b.sessions[sh].lastSeen = Date.now(); });
-    return { id: u.id, name: u.name, admin: !!u.admin, kind: 'user', session: sh };
+    return { id: u.id, name: u.name, admin: !!u.admin, kind: 'user', uid: u.id, session: sh };
   }
   const exists = (id) => { const a = load(); return id.startsWith('t:') ? Object.values(a.tokens).some((t) => 't:' + t.id === id) : !!a.users[id]; };
 
@@ -291,7 +312,7 @@ module.exports = function createAuth({ dataDir, publicUrl }) {
   return {
     origin, hash, migrate, load, findUser: (n) => findUser(load(), n),
     listUsers, createUser, createInvite, updateUser, removeUser, resetUser,
-    createToken, listTokens, removeToken,
+    createToken, listTokens, removeToken, setTokenUser, people,
     identify, exists, endSession,
     inviteInfo, passkeyInfo, registerOptions, registerVerify, loginOptions, loginVerify, takeLegacy,
   };

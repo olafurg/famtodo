@@ -29,6 +29,10 @@
       <input id="text" placeholder="Bæta við…" enterkeyhint="done" maxlength="500">
       <button type="submit">Bæta við</button>
     </form>
+    <div id="noLists" hidden>
+      <p>Þú ert ekki á neinum lista.</p>
+      <button class="primary" id="noListsNew">+ Nýr listi</button>
+    </div>
     <div id="lists-body">
       <ul id="active"></ul>
       <p id="empty" hidden>Ekkert á listanum 🎉</p>
@@ -41,6 +45,8 @@
     <header><h2>Listar</h2><button class="icon" data-close aria-label="Loka">×</button></header>
     <ul id="listRows"></ul>
     <button id="newList" class="secondary">+ Nýr listi</button>
+    <h2 id="otherTitle" hidden>Aðrir opnir listar</h2>
+    <ul id="otherRows"></ul>
   </dialog>
 
   <dialog id="listDlg">
@@ -50,9 +56,23 @@
         <input id="listName" placeholder="Nafn, t.d. Innkaup" maxlength="60" required>
         <button class="primary" id="listSave">Búa til</button>
       </div>
+      <fieldset id="listKind" class="kind">
+        <label><input type="radio" name="kind" value="closed" checked> <span><b>🔒 Lokaður</b><span class="small">Aðeins þau sem er boðið</span></span></label>
+        <label><input type="radio" name="kind" value="open"> <span><b>Opinn</b><span class="small">Allir notendur</span></span></label>
+      </fieldset>
       <p class="error" id="listErr" hidden></p>
-      <button type="button" class="secondary danger" id="listDelete" hidden>Eyða lista</button>
     </form>
+    <section id="listAccess" hidden>
+      <h3>Fólk</h3>
+      <p class="small" id="accessNote"></p>
+      <ul id="listPeople" class="plain"></ul>
+      <div class="row" id="addPerson"><select id="personPick"></select><button class="secondary" id="addPersonBtn">Bæta við</button></div>
+      <div class="row end">
+        <button class="secondary" id="listLeave">Yfirgefa lista</button>
+        <button class="secondary danger" id="listDelete">Eyða lista</button>
+      </div>
+      <p class="small" id="leaveNote" hidden>Þú ert eini eigandinn. Gerðu einhvern annan að eiganda til að geta yfirgefið listann.</p>
+    </section>
   </dialog>
 
   <main id="login" class="gate" hidden>
