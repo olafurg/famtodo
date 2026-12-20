@@ -54,10 +54,27 @@ if (cmd) {
       auth.removeUser(user().id);
       console.log(`Removed ${arg}.`);
     } else if (cmd === 'token') {
-      need('token <name>');
-      console.log(`${arg}: ${auth.createToken(arg)}\n(Shown once. Send as "Authorization: Bearer <token>".)`);
+      // token <name> --as <user>: the token sees and changes what that user can.
+      const at = rawArgs.indexOf('--as');
+      const name = (at < 0 ? rawArgs : rawArgs.slice(0, at)).join(' ').trim();
+      const as = at < 0 ? '' : rawArgs.slice(at + 1).join(' ').trim();
+      if (!name || (at >= 0 && !as)) { console.error('Usage: node server.js token <name> [--as <user>]'); process.exit(1); }
+      const u = as && auth.findUser(as);
+      if (as && !u) { console.error(`No user "${as}".`); process.exit(1); }
+      console.log(`${name}${u ? ` (as ${u.name})` : ' (no user: open lists only)'}: ${auth.createToken(name, u && u.id)}\n(Shown once. Send as "Authorization: Bearer <token>".)`);
+    } else if (cmd === 'token-user') {
+      // token-user <token name|id> --as <user>   (or --none)
+      const at = rawArgs.indexOf('--as');
+      const tok = (at < 0 ? rawArgs.filter((x) => x !== '--none') : rawArgs.slice(0, at)).join(' ').trim();
+      const as = at < 0 ? '' : rawArgs.slice(at + 1).join(' ').trim();
+      if (!tok || (!as && !flags.includes('--none'))) { console.error('Usage: node server.js token-user <token name|id> --as <user> | --none'); process.exit(1); }
+      const u = as && auth.findUser(as);
+      if (as && !u) { console.error(`No user "${as}".`); process.exit(1); }
+      const n = auth.setTokenUser(tok, u && u.id);
+      if (!n) { console.error(`No token "${tok}".`); process.exit(1); }
+      console.log(`${tok}: ${u ? `now acts as ${u.name}` : 'no user (open lists only)'}`);
     } else if (cmd === 'tokens') {
-      for (const t of auth.listTokens()) console.log(`${t.name}\t${t.id}\t${new Date(t.createdAt).toISOString().slice(0, 10)}`);
+      for (const t of auth.listTokens()) console.log(`${t.name}\t${t.id}\t${new Date(t.createdAt).toISOString().slice(0, 10)}\t${t.userName ? 'as ' + t.userName : 'open lists only'}`);
     } else if (cmd === 'revoke-token') {
       need('revoke-token <name|id>');
       console.log(`Revoked ${auth.removeToken(arg)} token(s).`);
@@ -68,7 +85,8 @@ if (cmd) {
   admin <name> [--off]      make admin / remove admin
   reset <name>              remove passkeys + sessions, print a new link
   remove <name>             delete user
-  token <name>              API token for an agent
+  token <name> [--as <user>]  API token for an agent, acting as <user> (without: open lists only)
+  token-user <token> --as <user> | --none   change which user a token acts as
   tokens                    list API tokens
   revoke-token <name|id>`);
     }
@@ -87,8 +105,18 @@ const newId = () => crypto.randomBytes(6).toString('hex');
 const lower = (s) => String(s).toLocaleLowerCase('is');
 
 // Lists. Before lists existed there was one list; its items move into a default list.
-if (!db.lists || !db.lists.length) db.lists = [{ id: newId(), name: 'Listi', pos: 0, createdAt: Date.now(), by: '' }];
-for (const i of db.items) if (!i.listId || !db.lists.some((l) => l.id === i.listId)) i.listId = db.lists[0].id;
+if (!db.lists) db.lists = [{ id: newId(), name: 'Listi', pos: 0, createdAt: Date.now(), by: '' }];
+if (db.lists.length) for (const i of db.items) if (!i.listId || !db.lists.some((l) => l.id === i.listId)) i.listId = db.lists[0].id;
+db.items = db.items.filter((i) => db.lists.some((l) => l.id === i.listId));
+// Sharing. A list is open (every user is on it; leaving only hides it, in `left`) or closed
+// (only `owners` and `members`). Lists from before sharing become open, owned by their
+// creator, or by the admins if the creator is unknown.
+for (const l of db.lists) {
+  if (Array.isArray(l.owners)) continue;
+  const creator = l.by && auth.findUser(l.by);
+  Object.assign(l, { open: true, owners: creator ? [creator.id] : auth.people().filter((u) => u.admin).map((u) => u.id), members: [], left: [] });
+}
+db.order = db.order || {}; // user id -> list ids in that user's drawer order
 
 // Push subscriptions used to be keyed by device key; move them to the migrated user.
 const legacy = auth.takeLegacy();
@@ -99,40 +127,100 @@ for (const [k, subs] of Object.entries(db.subs)) {
 for (const k of Object.keys(db.subs)) if (!auth.exists(k)) delete db.subs[k];
 save();
 
-const lists = () => [...db.lists].sort((a, b) => a.pos - b.pos);
-// A list by id or (case-insensitive) name; no ref = the first list.
-const findList = (ref) => (ref ? db.lists.find((l) => l.id === ref) || db.lists.find((l) => lower(l.name) === lower(ref)) : lists()[0]);
-function sorted(listId) {
-  const its = listId ? db.items.filter((i) => i.listId === listId) : db.items;
+// ----- Access. `uid` is the user an identity acts as (null for a token tied to no user). -----
+const canSee = (l, uid) => l.open || (!!uid && (l.owners.includes(uid) || l.members.includes(uid)));
+const onList = (l, uid) => canSee(l, uid) && !(l.open && l.left.includes(uid)); // shown in the drawer
+const isOwner = (l, uid) => !!uid && l.owners.includes(uid);
+function roleErr(msg = 'Aðeins eigendur geta gert þetta') { return Object.assign(new Error(msg), { status: 403 }); }
+
+// The lists in uid's drawer, in uid's order (lists not yet placed go last, oldest first).
+function myLists(uid) {
+  const order = db.order[uid] || [];
+  const at = (l) => { const n = order.indexOf(l.id); return n < 0 ? order.length : n; };
+  return db.lists.filter((l) => onList(l, uid)).sort((a, b) => at(a) - at(b) || (a.pos ?? 0) - (b.pos ?? 0) || a.createdAt - b.createdAt);
+}
+// A list uid can reach, by id or (case-insensitive) name; drawer lists win a name clash. No ref = uid's first list.
+function findList(ref, uid) {
+  if (!ref) return myLists(uid)[0];
+  const seen = [...myLists(uid), ...db.lists.filter((l) => canSee(l, uid))];
+  return seen.find((l) => l.id === ref) || seen.find((l) => lower(l.name) === lower(ref));
+}
+// What a client gets for a list: no `left`, plus the caller's role.
+function listView(l, uid) {
+  return { id: l.id, name: l.name, open: l.open, by: l.by, createdAt: l.createdAt, owners: l.owners, members: l.open ? [] : l.members, role: isOwner(l, uid) ? 'owner' : canSee(l, uid) ? 'member' : null };
+}
+function sorted(listIds) {
+  const its = db.items.filter((i) => listIds.includes(i.listId));
   const active = its.filter((i) => !i.done).sort((a, b) => a.pos - b.pos);
   const done = its.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
   return [...active, ...done];
 }
 const topPos = (listId) => Math.min(0, ...db.items.filter((i) => !i.done && i.listId === listId).map((i) => i.pos)) - 1;
-const state = () => JSON.stringify({ lists: lists(), items: sorted() });
-function cleanListName(name) {
+function state(uid) {
+  const mine = myLists(uid);
+  return JSON.stringify({
+    lists: mine.map((l) => listView(l, uid)),
+    items: sorted(mine.map((l) => l.id)),
+    others: db.lists.filter((l) => l.open && !onList(l, uid)).map((l) => ({ id: l.id, name: l.name })), // open lists uid left
+    people: auth.people().map(({ id, name }) => ({ id, name })),
+  });
+}
+function cleanListName(name, uid, except) {
   const n = String(name || '').trim().slice(0, 60);
   if (!n) throw Object.assign(new Error('Nafn vantar'), { status: 400 });
+  if (db.lists.some((l) => l !== except && canSee(l, uid) && lower(l.name) === lower(n))) throw Object.assign(new Error('Listi með þessu nafni er til'), { status: 409 });
   return n;
 }
+function deleteList(l) {
+  db.lists = db.lists.filter((x) => x !== l);
+  db.items = db.items.filter((i) => i.listId !== l.id);
+}
+
+// Removed users drop off every list. A list left with no owner gets one: its longest-standing
+// member (closed) or the oldest user who still has it (open). A closed list with nobody left is deleted.
+function prune() {
+  const people = auth.people();
+  const ok = new Set(people.map((u) => u.id));
+  let dirty = false;
+  for (const l of [...db.lists]) {
+    for (const k of ['owners', 'members', 'left']) {
+      const kept = l[k].filter((id) => ok.has(id));
+      if (kept.length !== l[k].length) { l[k] = kept; dirty = true; }
+    }
+    if (l.owners.length) continue;
+    const heir = l.open ? (people.find((u) => !l.left.includes(u.id)) || people[0] || {}).id : l.members[0];
+    if (heir) { l.owners = [heir]; l.members = l.members.filter((id) => id !== heir); l.left = l.left.filter((id) => id !== heir); dirty = true; }
+    else if (!l.open) { deleteList(l); dirty = true; }
+  }
+  for (const k of Object.keys(db.order)) if (!ok.has(k)) { delete db.order[k]; dirty = true; }
+  return dirty;
+}
+if (prune()) save();
 
 // ---------- Live sync (SSE) ----------
-const clients = new Map(); // res -> identity id
+const clients = new Map(); // res -> identity
 function broadcast() {
-  const msg = `data: ${state()}\n\n`;
-  for (const [res, id] of clients) {
-    if (auth.exists(id)) res.write(msg); else { clients.delete(res); res.end(); } // removed user: cut off
+  const msgs = new Map(); // uid -> message: everyone gets their own lists
+  for (const [res, me] of clients) {
+    if (!auth.exists(me.id)) { clients.delete(res); res.end(); continue; } // removed user: cut off
+    const uid = me.uid;
+    if (!msgs.has(uid)) msgs.set(uid, `data: ${state(uid)}\n\n`);
+    res.write(msgs.get(uid));
   }
 }
-setInterval(() => { for (const res of clients.keys()) res.write(': ping\n\n'); }, 25000);
+setInterval(() => {
+  for (const res of clients.keys()) res.write(': ping\n\n');
+  if (prune()) { save(); broadcast(); } // catches users removed from the command line
+}, 25000);
 
 // ---------- Push ----------
 // The notification title is the list's name; tapping it opens that list.
+// Only people who have the list in their drawer are told.
 async function notify(fromId, list, body) {
-  const payload = JSON.stringify({ title: db.lists.length > 1 ? list.name : 'Fam Todo', body, list: list.id });
+  const payload = JSON.stringify({ title: list.name, body, list: list.id });
   let dirty = false;
   await Promise.all(Object.entries(db.subs).map(async ([key, subs]) => {
-    if (key === fromId || !auth.exists(key)) return;
+    if (key === fromId || !auth.exists(key) || !onList(list, key)) return;
     for (const sub of [...subs]) {
       try { await webpush.sendNotification(sub, payload, { TTL: 3600 }); }
       catch (e) {
@@ -234,74 +322,130 @@ const server = http.createServer(async (req, res) => {
       if (um && !um[2] && req.method === 'PATCH') return send(res, 200, auth.updateUser(um[1], await readBody(req), me.id));
       if (um && !um[2] && req.method === 'DELETE') {
         auth.removeUser(um[1], me.id);
-        delete db.subs[um[1]]; save(); broadcast();
+        delete db.subs[um[1]]; prune(); save(); broadcast();
         return send(res, 200, { ok: true });
       }
       if (p === '/api/admin/tokens' && req.method === 'GET') return send(res, 200, { tokens: auth.listTokens() });
-      if (p === '/api/admin/tokens' && req.method === 'POST') return send(res, 201, { token: auth.createToken((await readBody(req)).name) });
+      if (p === '/api/admin/tokens' && req.method === 'POST') return send(res, 201, { token: auth.createToken((await readBody(req)).name, me.uid) });
       const tm = /^\/api\/admin\/tokens\/(\w+)$/.exec(p);
       if (tm && req.method === 'DELETE') { auth.removeToken(tm[1]); return send(res, 200, { ok: true }); }
       return send(res, 404, { error: 'Fannst ekki' });
     }
 
     // ----- Lists -----
+    const uid = me.uid;
+    if (p === '/api/people' && req.method === 'GET') return send(res, 200, { people: auth.people().map(({ id, name }) => ({ id, name })) });
     if (p === '/api/lists' && req.method === 'GET') {
-      return send(res, 200, { lists: lists().map((l) => ({ ...l, open: db.items.filter((i) => i.listId === l.id && !i.done).length })) });
+      return send(res, 200, { lists: myLists(uid).map((l) => ({ ...listView(l, uid), openItems: db.items.filter((i) => i.listId === l.id && !i.done).length })) });
     }
+    // Body: { name, open } — a new list is closed unless open is true. The creator owns it.
     if (p === '/api/lists' && req.method === 'POST') {
-      const name = cleanListName((await readBody(req)).name);
-      if (db.lists.some((l) => lower(l.name) === lower(name))) return send(res, 409, { error: 'Listi með þessu nafni er til' });
-      const list = { id: newId(), name, pos: Math.max(0, ...db.lists.map((l) => l.pos)) + 1, createdAt: Date.now(), by: me.name };
+      if (!uid) throw roleErr('Þessi lykill er ekki tengdur notanda');
+      const b = await readBody(req);
+      const name = cleanListName(b.name, uid);
+      const list = { id: newId(), name, open: b.open === true, owners: [uid], members: [], left: [], createdAt: Date.now(), by: me.name };
       db.lists.push(list);
+      db.order[uid] = [...myLists(uid).map((l) => l.id).filter((id) => id !== list.id), list.id];
       save(); broadcast();
-      return send(res, 201, list);
+      return send(res, 201, listView(list, uid));
     }
-    // Body: { ids: [...] } = list ids in the desired order.
+    // Body: { ids: [...] } = list ids in the desired order, for the caller only.
     if (p === '/api/lists/reorder' && req.method === 'POST') {
+      if (!uid) throw roleErr('Þessi lykill er ekki tengdur notanda');
       const { ids } = await readBody(req);
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });
-      ids.forEach((id, n) => { const l = db.lists.find((x) => x.id === id); if (l) l.pos = n; });
+      const mine = new Set(myLists(uid).map((l) => l.id));
+      db.order[uid] = ids.filter((id) => mine.has(id));
       save(); broadcast();
       return send(res, 200, { ok: true });
     }
 
-    const lm = /^\/api\/lists\/(\w+)$/.exec(p);
+    const lm = /^\/api\/lists\/(\w+)(\/leave|\/join|\/people\/\w+)?$/.exec(p);
     if (lm) {
-      const list = db.lists.find((l) => l.id === lm[1]);
+      const list = db.lists.find((l) => l.id === lm[1] && canSee(l, uid));
       if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
-      if (req.method === 'PATCH') {
-        const name = cleanListName((await readBody(req)).name);
-        if (db.lists.some((l) => l !== list && lower(l.name) === lower(name))) return send(res, 409, { error: 'Listi með þessu nafni er til' });
-        list.name = name;
-        save(); broadcast();
-        return send(res, 200, list);
+      const done = () => { save(); broadcast(); return send(res, 200, listView(list, uid)); };
+      // Body: { name?, open? }. Anyone on the list can rename; only owners open or close it.
+      if (!lm[2] && req.method === 'PATCH') {
+        const b = await readBody(req);
+        if (b.name !== undefined) list.name = cleanListName(b.name, uid, list);
+        if (typeof b.open === 'boolean' && b.open !== list.open) {
+          if (!isOwner(list, uid)) throw roleErr();
+          // Closing keeps everyone who had it in their drawer; opening gives it to everyone.
+          if (!b.open) list.members = auth.people().map((u) => u.id).filter((id) => !list.left.includes(id) && !list.owners.includes(id));
+          else list.members = [];
+          list.left = [];
+          list.open = b.open;
+        }
+        return done();
       }
-      if (req.method === 'DELETE') {
-        if (db.lists.length === 1) return send(res, 400, { error: 'Það þarf að vera a.m.k. einn listi' });
-        db.lists = db.lists.filter((l) => l !== list);
-        db.items = db.items.filter((i) => i.listId !== list.id);
+      if (!lm[2] && req.method === 'DELETE') {
+        if (!isOwner(list, uid)) throw roleErr();
+        deleteList(list);
         save(); broadcast();
         return send(res, 200, { ok: true });
+      }
+      // Leave: the last owner can't (make someone else owner, or delete the list).
+      if (lm[2] === '/leave' && req.method === 'POST') {
+        if (!uid) throw roleErr('Þessi lykill er ekki tengdur notanda');
+        if (isOwner(list, uid) && list.owners.length === 1) return send(res, 400, { error: 'Þú ert eini eigandinn. Gerðu einhvern annan að eiganda fyrst, eða eyddu listanum.' });
+        list.owners = list.owners.filter((id) => id !== uid);
+        list.members = list.members.filter((id) => id !== uid);
+        if (list.open && !list.left.includes(uid)) list.left.push(uid);
+        return done();
+      }
+      // Join an open list you left.
+      if (lm[2] === '/join' && req.method === 'POST') {
+        if (!uid || !list.open) return send(res, 400, { error: 'Aðeins hægt að ganga í opna lista' });
+        list.left = list.left.filter((id) => id !== uid);
+        return done();
+      }
+      // PUT /people/:user { role: 'owner' | 'member' } adds someone or changes their role;
+      // DELETE /people/:user takes them off a closed list. Owners only.
+      if (lm[2] && lm[2].startsWith('/people/')) {
+        if (!isOwner(list, uid)) throw roleErr();
+        const who = lm[2].slice(8);
+        if (!auth.exists(who) || who.startsWith('t:')) return send(res, 404, { error: 'Notandi fannst ekki' });
+        const lastOwner = list.owners.length === 1 && list.owners[0] === who;
+        if (req.method === 'PUT') {
+          const { role } = await readBody(req);
+          if (role !== 'owner' && role !== 'member') return send(res, 400, { error: 'role þarf að vera owner eða member' });
+          if (role === 'member' && lastOwner) return send(res, 400, { error: 'Það þarf að vera a.m.k. einn eigandi' });
+          list.owners = list.owners.filter((id) => id !== who);
+          list.members = list.members.filter((id) => id !== who);
+          if (role === 'owner') list.owners.push(who);
+          else if (!list.open) list.members.push(who);
+          list.left = list.left.filter((id) => id !== who);
+          return done();
+        }
+        if (req.method === 'DELETE') {
+          if (list.open) return send(res, 400, { error: 'Allir eru á opnum lista. Lokaðu honum fyrst.' });
+          if (lastOwner) return send(res, 400, { error: 'Það þarf að vera a.m.k. einn eigandi' });
+          list.owners = list.owners.filter((id) => id !== who);
+          list.members = list.members.filter((id) => id !== who);
+          return done();
+        }
       }
     }
     // ----- Items -----
     // ?list=<id or name> picks a list; without it JSON has every list's items, text is grouped by list.
     if (p === '/api/items' && req.method === 'GET') {
       const ref = url.searchParams.get('list');
-      const list = ref && findList(ref);
+      const list = ref && findList(ref, uid);
       if (ref && !list) return send(res, 404, { error: 'Listinn fannst ekki' });
       const line = (i) => `${i.done ? '[x]' : '[ ]'} ${i.text}  (${i.id})`;
+      const mine = myLists(uid);
       if (url.searchParams.get('format') === 'text') {
-        const out = list ? sorted(list.id).map(line) : lists().flatMap((l) => [`# ${l.name}`, ...sorted(l.id).map(line), '']);
+        const out = list ? sorted([list.id]).map(line) : mine.flatMap((l) => [`# ${l.name}`, ...sorted([l.id]).map(line), '']);
         return send(res, 200, out.join('\n').trimEnd() + '\n');
       }
-      return send(res, 200, list ? { list, items: sorted(list.id) } : { lists: lists(), items: sorted() });
+      return send(res, 200, list ? { list: listView(list, uid), items: sorted([list.id]) } : { lists: mine.map((l) => listView(l, uid)), items: sorted(mine.map((l) => l.id)) });
     }
 
     if (p === '/api/events' && req.method === 'GET') {
       res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', Connection: 'keep-alive', 'X-Accel-Buffering': 'no' });
-      res.write(`data: ${state()}\n\n`);
-      clients.set(res, me.id);
+      res.write(`data: ${state(uid)}\n\n`);
+      clients.set(res, me);
       req.on('close', () => clients.delete(res));
       return;
     }
@@ -309,7 +453,7 @@ const server = http.createServer(async (req, res) => {
     // Body: { text, list? } where list is an id or name (default: first list).
     if (p === '/api/items' && req.method === 'POST') {
       const b = await readBody(req);
-      const list = findList(b.list);
+      const list = findList(b.list, uid);
       if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
       const t = String(b.text || '').trim().slice(0, 500);
       if (!t) return send(res, 400, { error: 'Texti vantar' });
@@ -331,7 +475,8 @@ const server = http.createServer(async (req, res) => {
     const m = /^\/api\/items\/([\w-]+)$/.exec(p);
     if (m) {
       const item = db.items.find((i) => i.id === m[1]);
-      if (!item) return send(res, 404, { error: 'Fannst ekki' });
+      const from = item && db.lists.find((l) => l.id === item.listId);
+      if (!item || !canSee(from, uid)) return send(res, 404, { error: 'Fannst ekki' });
       if (req.method === 'DELETE') {
         db.items = db.items.filter((i) => i !== item);
         save(); broadcast();
@@ -341,7 +486,7 @@ const server = http.createServer(async (req, res) => {
         const b = await readBody(req);
         if (typeof b.text === 'string' && b.text.trim()) item.text = b.text.trim().slice(0, 500);
         if (b.list !== undefined) {
-          const to = findList(b.list);
+          const to = findList(b.list, uid);
           if (!to) return send(res, 404, { error: 'Listinn fannst ekki' });
           if (to.id !== item.listId) { item.listId = to.id; if (!item.done) item.pos = topPos(to.id); }
         }
@@ -360,7 +505,8 @@ const server = http.createServer(async (req, res) => {
     if (p === '/api/reorder' && req.method === 'POST') {
       const { ids } = await readBody(req);
       if (!Array.isArray(ids)) return send(res, 400, { error: 'ids vantar' });
-      ids.forEach((id, n) => { const it = db.items.find((i) => i.id === id && !i.done); if (it) it.pos = n; });
+      const ok = new Set(db.lists.filter((l) => canSee(l, uid)).map((l) => l.id));
+      ids.forEach((id, n) => { const it = db.items.find((i) => i.id === id && !i.done && ok.has(i.listId)); if (it) it.pos = n; });
       save(); broadcast();
       return send(res, 200, { ok: true });
     }

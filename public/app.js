@@ -1,9 +1,10 @@
 const $ = (s) => document.querySelector(s);
 const show = (id) => { for (const m of ['app', 'login', 'invite']) $('#' + m).hidden = m !== id; };
 
-// Everything (all lists' items) is kept locally so the app opens instantly and works offline.
-let lists = [], items = [];
-try { ({ lists = [], items = [] } = JSON.parse(localStorage.getItem('state') || '{}')); } catch {}
+// Everything (my lists and their items) is kept locally so the app opens instantly and works offline.
+// others = open lists I left; people = every user, for adding to lists.
+let lists = [], items = [], others = [], people = [];
+try { ({ lists = [], items = [], others = [], people = [] } = JSON.parse(localStorage.getItem('state') || '{}')); } catch {}
 let cur = null;      // id of the list on screen
 try { cur = localStorage.getItem('list'); localStorage.removeItem('items'); } catch {}
 let me = null;      // { id, name, admin } once signed in
@@ -23,15 +24,19 @@ async function api(method, path, body) {
   return data;
 }
 
-function persist() { try { localStorage.setItem('state', JSON.stringify({ lists, items })); } catch {} }
+function persist() { try { localStorage.setItem('state', JSON.stringify({ lists, items, others, people })); } catch {} }
 function setItems(next) {
   items = next;
   persist();
   if (busy || pressing) pending = true; else render();
 }
 function setState(data) {
-  lists = data.lists;
+  ({ lists, others = [], people = [] } = data);
   setItems(data.items);
+  if ($('#listDlg').open && editing) {
+    const fresh = lists.find((l) => l.id === editing.id);
+    if (fresh) { editing = fresh; renderAccess(); } else $('#listDlg').close(); // deleted, or I was taken off it
+  }
 }
 const curList = () => lists.find((l) => l.id === cur) || lists[0];
 
@@ -40,6 +45,8 @@ function render() {
   const list = curList();
   if (list && list.id !== cur) selectList(list.id, { quiet: true });
   renderLists();
+  $('#noLists').hidden = !!list;
+  $('#add').hidden = $('#lists-body').hidden = !list;
   const mine = items.filter((i) => list && i.listId === list.id && !hiddenIds.has(i.id));
   const active = mine.filter((i) => !i.done);
   const done = mine.filter((i) => i.done);
@@ -267,16 +274,27 @@ function renderLists() {
     const li = document.createElement('li');
     li.dataset.id = l.id;
     if (l === list) li.className = 'on';
-    li.innerHTML = `<button class="pick"><span class="name"></span><span class="count"></span></button>
+    li.innerHTML = `<button class="pick"><span class="name"></span>${l.open ? '' : '<span class="lock" title="Lokaður">🔒</span>'}<span class="count"></span></button>
       <button class="edit" aria-label="Breyta lista" title="Breyta">⋯</button>
       <span class="handle" aria-label="Draga" title="Draga til að raða">⋮⋮</span>`;
     li.querySelector('.name').textContent = l.name;
     li.querySelector('.count').textContent = open || '';
     return li;
   }));
+  $('#otherTitle').hidden = !others.length;
+  $('#otherRows').replaceChildren(...others.map((l) => {
+    const li = el('li', {}, el('span', { className: 'name', textContent: l.name }), btn('Ganga í', () => joinList(l.id), 'join'));
+    li.dataset.id = l.id;
+    return li;
+  }));
+}
+async function joinList(id) {
+  try { const l = await api('POST', `/api/lists/${id}/join`); others = others.filter((o) => o.id !== id); if (!lists.some((x) => x.id === id)) lists = [...lists, l]; persist(); selectList(id); $('#drawer').close(); }
+  catch (e) { alert(e.message); }
 }
 
 $('#drawerBtn').addEventListener('click', () => $('#drawer').showModal());
+$('#noListsNew').addEventListener('click', () => openListDialog(null));
 $('#title').addEventListener('click', () => $('#drawer').showModal());
 $('#drawer').addEventListener('click', (e) => {
   if (e.target === $('#drawer') || e.target.closest('[data-close]')) return $('#drawer').close();
@@ -295,47 +313,113 @@ sortable($('#listRows'), (ids) => {
 });
 
 let editing = null; // the list being edited in the dialog, or null for a new one
+const nameOf = (id) => (people.find((p) => p.id === id) || {}).name || '?';
+const listErr = (e) => { $('#listErr').textContent = e ? e.message : ''; $('#listErr').hidden = !e; };
 function openListDialog(list) {
   editing = list;
   $('#listDlgTitle').textContent = list ? 'Breyta lista' : 'Nýr listi';
   $('#listName').value = list ? list.name : '';
   $('#listSave').textContent = list ? 'Vista' : 'Búa til';
-  $('#listDelete').hidden = !list || lists.length < 2;
-  $('#listErr').hidden = true;
+  $('#listForm').kind.value = list && list.open ? 'open' : 'closed'; // new lists start closed
+  $('#listKind').disabled = !!list && list.role !== 'owner';
+  listErr(null);
+  renderAccess();
   $('#listDlg').showModal();
-  $('#listName').focus();
+  if (!list) $('#listName').focus();
 }
+// Who is on the list, and what an owner can do about it.
+function renderAccess() {
+  const l = editing;
+  $('#listAccess').hidden = !l;
+  if (!l) return;
+  const owner = l.role === 'owner';
+  $('#listForm').kind.value = l.open ? 'open' : 'closed';
+  $('#listKind').disabled = !owner;
+  $('#accessNote').textContent = l.open ? 'Allir notendur eru á þessum lista. Eigendur geta lokað honum, eytt honum og valið aðra eigendur.' : 'Aðeins fólkið hér sér listann.';
+  const ppl = [...l.owners.map((id) => ({ id, own: true })), ...l.members.map((id) => ({ id, own: false }))];
+  $('#listPeople').replaceChildren(...ppl.map(({ id, own }) => {
+    const self = me && id === me.id;
+    const acts = owner && !self ? [
+      own ? btn('Gera að meðlim', () => setRole(id, 'member')) : btn('Gera að eiganda', () => setRole(id, 'owner')),
+      l.open ? '' : btn('Fjarlægja', () => removePerson(id), 'danger'),
+    ] : [];
+    return el('li', {}, el('span', { className: 'who' }, el('b', { textContent: nameOf(id) }), own ? ' · eigandi' : '', self ? ' (þú)' : ''), el('span', { className: 'actions' }, ...acts));
+  }));
+  // Open lists: anyone can be made owner. Closed: add people who aren't on it.
+  const on = new Set([...l.owners, ...l.members]);
+  const pick = people.filter((p) => !on.has(p.id));
+  $('#addPerson').hidden = !owner || !pick.length;
+  $('#personPick').replaceChildren(...pick.map((p) => el('option', { value: p.id, textContent: p.name })));
+  $('#addPersonBtn').textContent = l.open ? 'Gera að eiganda' : 'Bæta við';
+  const soleOwner = owner && l.owners.length === 1;
+  $('#listLeave').disabled = soleOwner;
+  $('#leaveNote').hidden = !soleOwner;
+  $('#listDelete').hidden = !owner;
+}
+async function access(fn) {
+  listErr(null);
+  try { const l = await fn(); lists = lists.map((x) => (x.id === l.id ? l : x)); persist(); editing = l; renderAccess(); render(); }
+  catch (e) { listErr(e); renderAccess(); }
+}
+const setRole = (id, role) => access(() => api('PUT', `/api/lists/${editing.id}/people/${id}`, { role }));
+function removePerson(id) {
+  if (confirm(`Taka ${nameOf(id)} af listanum „${editing.name}“?`)) access(() => api('DELETE', `/api/lists/${editing.id}/people/${id}`));
+}
+$('#addPersonBtn').addEventListener('click', () => { const id = $('#personPick').value; if (id) setRole(id, editing.open ? 'owner' : 'member'); });
+$('#listKind').addEventListener('change', () => {
+  if (!editing) return;
+  const open = $('#listForm').kind.value === 'open';
+  const msg = open ? 'Opna listann? Allir notendur fá hann.' : 'Loka listanum? Þau sem eru með hann núna verða meðlimir, aðrir sjá hann ekki.';
+  if (!confirm(msg)) return renderAccess();
+  access(() => api('PATCH', `/api/lists/${editing.id}`, { open }));
+});
+
 $('#listDlg').addEventListener('click', (e) => { if (e.target === $('#listDlg') || e.target.closest('[data-close]')) $('#listDlg').close(); });
+$('#listDlg').addEventListener('close', () => { editing = null; });
 $('#listForm').addEventListener('submit', async (e) => {
   e.preventDefault();
   const name = $('#listName').value.trim();
   if (!name) return;
   try {
     if (editing) {
-      await api('PATCH', `/api/lists/${editing.id}`, { name });
-      lists = lists.map((l) => (l.id === editing.id ? { ...l, name } : l));
+      if (name === editing.name) return $('#listDlg').close();
+      const l = await api('PATCH', `/api/lists/${editing.id}`, { name });
+      lists = lists.map((x) => (x.id === l.id ? l : x));
       render();
     } else {
-      const l = await api('POST', '/api/lists', { name });
+      const l = await api('POST', '/api/lists', { name, open: $('#listForm').kind.value === 'open' });
       if (!lists.some((x) => x.id === l.id)) lists = [...lists, l];
       selectList(l.id);
       $('#drawer').close();
     }
     $('#listDlg').close();
-  } catch (err) { $('#listErr').textContent = err.message; $('#listErr').hidden = false; }
+  } catch (err) { listErr(err); }
+});
+// Drop a list from this device's view and show a neighbour.
+function forget(id) {
+  const i = lists.findIndex((l) => l.id === id);
+  lists = lists.filter((l) => l.id !== id);
+  items = items.filter((x) => x.listId !== id);
+  persist();
+  $('#listDlg').close();
+  const next = lists[i] || lists[i - 1] || lists[0];
+  if (next) selectList(next.id); else render();
+}
+$('#listLeave').addEventListener('click', async () => {
+  const l = editing;
+  const msg = l.open ? `Yfirgefa „${l.name}“? Þú getur gengið aftur í hann undir „Aðrir opnir listar“.` : `Yfirgefa „${l.name}“? Eigandi þarf að bæta þér við aftur.`;
+  if (!confirm(msg)) return;
+  try {
+    await api('POST', `/api/lists/${l.id}/leave`);
+    if (l.open && !others.some((o) => o.id === l.id)) others = [...others, { id: l.id, name: l.name }];
+    forget(l.id);
+  } catch (err) { listErr(err); }
 });
 $('#listDelete').addEventListener('click', async () => {
   const n = items.filter((i) => i.listId === editing.id).length;
-  if (!confirm(`Eyða listanum „${editing.name}“${n ? ` og ${n} atriðum á honum` : ''}?`)) return;
-  try {
-    await api('DELETE', `/api/lists/${editing.id}`);
-    const i = lists.findIndex((l) => l.id === editing.id);
-    lists = lists.filter((l) => l.id !== editing.id);
-    items = items.filter((x) => x.listId !== editing.id);
-    persist();
-    $('#listDlg').close();
-    selectList((lists[i] || lists[i - 1] || lists[0]).id);
-  } catch (err) { $('#listErr').textContent = err.message; $('#listErr').hidden = false; }
+  if (!confirm(`Eyða listanum „${editing.name}“${n ? ` og ${n} atriðum á honum` : ''}? Hann hverfur hjá öllum.`)) return;
+  try { await api('DELETE', `/api/lists/${editing.id}`); forget(editing.id); }
+  catch (err) { listErr(err); }
 });
 
 // ---------- Live sync ----------
@@ -496,7 +580,7 @@ async function loadAdmin() {
   }));
   $('#tokens').replaceChildren(...tokens.map((t) => el('li', {},
     el('div', {}, el('b', { textContent: t.name })),
-    el('div', { className: 'meta', textContent: `Búinn til ${date(t.createdAt)}` }),
+    el('div', { className: 'meta', textContent: `Búinn til ${date(t.createdAt)} · ${t.userName ? `sér það sama og ${t.userName}` : 'sér bara opna lista'}` }),
     el('div', { className: 'actions' }, btn('Eyða', () => { if (confirm(`Eyða lyklinum ${t.name}?`)) adminDo(() => api('DELETE', `/api/admin/tokens/${t.id}`)); }, 'danger')),
   )));
 }

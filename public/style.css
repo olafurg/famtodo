@@ -4,6 +4,7 @@
 @media (prefers-color-scheme: dark) {
   :root { --bg: #151917; --card: #1f2522; --ink: #e8ece9; --muted: #8a948f; --accent: #6fbf94; --line: #2e3531; --danger: #e07a6c; }
 }
+[hidden] { display: none !important; }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 html { touch-action: manipulation; } /* no double-tap zoom: taps register at once */
 html, body { margin: 0; background: var(--bg); color: var(--ink); font: 17px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; }
@@ -91,4 +92,20 @@ ul.plain .actions button { font-size: 14px; padding: 4px 10px; border: 1px solid
 #newList { width: 100%; margin-top: 6px; }
 #lists-body { min-height: 50vh; }
 #listDlg .row input { flex: 1; }
-#listDelete { margin-top: 12px; }
+#noLists { text-align: center; color: var(--muted); padding-top: 40px; }
+#listRows .lock { font-size: 13px; }
+#drawer #otherTitle { margin: 24px 4px 8px; }
+#otherRows li { padding: 2px 4px 2px 12px; }
+#otherRows .name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+#otherRows .join { font-size: 14px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; }
+.kind { border: 0; padding: 0; margin: 4px 0; display: grid; gap: 6px; }
+.kind label { display: flex; gap: 10px; align-items: center; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; cursor: pointer; }
+.kind label:has(input:checked) { border-color: var(--accent); }
+.kind label > span { display: grid; }
+.kind[disabled] label { cursor: default; opacity: .7; }
+#listAccess h3 { margin-top: 14px; }
+#listPeople li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+#listPeople .who { flex: 1; min-width: 8em; }
+#listPeople .actions { margin: 0; }
+#personPick { flex: 1; min-width: 0; font: inherit; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+.row.end { margin-top: 16px; justify-content: space-between; }

@@ -21,13 +21,30 @@ No sign-ups and no passwords. An admin invites someone, they open the one-time l
 - Lost device: **Reset** removes that person's passkeys and sessions and gives a new link.
 - Passkeys need HTTPS (or `localhost`). Plain `http://<lan-ip>:8080` can't sign in.
 
+## Lists and sharing
+
+Each list is **open** or **closed** (asked when you create it; new lists start closed).
+
+- **Open**: every user has it. Leaving only hides it; it shows under "Aðrir opnir listar" in the drawer to join again.
+- **Closed** (🔒): only the people on it see it.
+- On a list you are an **owner** or a **member**. Anyone on it can add, check, edit and move items and rename it.
+  Owners can also delete it, open or close it, add and remove people, and make others owner or member.
+  Anyone can leave, except the last owner.
+- Closing an open list keeps everyone who had it; opening a closed list gives it to everyone.
+- Admins (users, links, tokens) get no extra rights on lists: a closed list is private from admins too.
+- Each person orders their own lists. List names must be unique among the lists you can see.
+- Removing a user: a list they were the only owner of goes to its longest-standing member
+  (for an open list, the oldest user who has it). A closed list with nobody left is deleted.
+- Lists from before sharing became open, owned by whoever created them (by name), else by the admins.
+
 ```sh
 node server.js invite "Anna" [--admin]   # new user + link, or a new link for an existing user
 node server.js users                     # list users
 node server.js admin "Anna" [--off]      # make / unmake admin
 node server.js reset "Anna"              # remove passkeys + sessions, print a new link
 node server.js remove "Anna"             # delete user
-node server.js token "OpenClaw"          # API token for an agent (shown once)
+node server.js token "OpenClaw" --as "Anna"  # API token for an agent, sees what Anna sees (shown once)
+node server.js token-user "OpenClaw" --as "Anna"   # change which user an existing token acts as
 node server.js tokens                    # list tokens
 node server.js revoke-token "OpenClaw"
 ```
@@ -77,19 +94,27 @@ Plain `http://<lan-ip>:8080` won't work for sign-in, offline mode or notificatio
 
 ## Agent API (OpenClaw etc.)
 
-Give the agent its own token: `node server.js token "OpenClaw"` (or in the app: 👤 → Lyklar fyrir forrit). Send it as `Authorization: Bearer <token>`.
+Give the agent its own token: `node server.js token "OpenClaw" --as "Anna"` (or in the app: 👤 → Lyklar fyrir forrit, which makes a token that acts as you). Send it as `Authorization: Bearer <token>`.
 
-`list` can be a list's id or its name (case-insensitive). Without it, items go to the first list.
+A token acts as its user: it sees and changes exactly the lists that user can. A token without a user
+(made with no `--as`, or before list sharing) only reaches open lists and can't create or manage lists.
+
+`list` can be a list's id or its name (case-insensitive). Without it, items go to the user's first list.
 
 | Method | Path | Body | |
 |---|---|---|---|
-| GET | `/api/lists` | | lists, with `open` = unchecked count |
-| POST | `/api/lists` | `{"name":"Innkaup"}` | new list |
-| PATCH | `/api/lists/:id` | `{"name":"..."}` | rename |
-| DELETE | `/api/lists/:id` | | delete list and its items (not the last list) |
-| POST | `/api/lists/reorder` | `{"ids":[...]}` | set list order |
+| GET | `/api/lists` | | your lists: `open` (true/false), `role` (`owner`/`member`), `owners`, `members` (user ids), `openItems` = unchecked count |
+| GET | `/api/people` | | every user's id and name |
+| POST | `/api/lists` | `{"name":"Innkaup","open":false}` | new list, you own it (closed unless `"open":true`) |
+| PATCH | `/api/lists/:id` | `{"name":"..."}`, `{"open":true}` | rename; open or close (owners) |
+| DELETE | `/api/lists/:id` | | delete list and its items (owners) |
+| POST | `/api/lists/:id/leave` | | leave (hides an open list); not the last owner |
+| POST | `/api/lists/:id/join` | | rejoin an open list you left |
+| PUT | `/api/lists/:id/people/:userId` | `{"role":"owner"}`, `{"role":"member"}` | add someone or change their role (owners) |
+| DELETE | `/api/lists/:id/people/:userId` | | take someone off a closed list (owners) |
+| POST | `/api/lists/reorder` | `{"ids":[...]}` | set your own list order |
 | GET | `/api/items?list=Innkaup` | | one list's items (active first, then done) |
-| GET | `/api/items` | | every list and item |
+| GET | `/api/items` | | all your lists and their items |
 | GET | `/api/items?format=text[&list=...]` | | `[ ] text  (id)` lines, grouped under `# List` without `list` |
 | POST | `/api/items` | `{"text":"Mjólk","list":"Innkaup"}` | add (goes to top; a matching done item on that list is unchecked instead) |
 | PATCH | `/api/items/:id` | `{"done":true}`, `{"text":"..."}`, `{"list":"..."}` | check, uncheck, edit, move to another list |
@@ -102,6 +127,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d
 ```
 
 Agent actions sync live and trigger notifications like anyone else's ("OpenClaw bætti við: Mjólk").
+Notifications only go to people who have that list.
 
 ## Updating a running server
 
@@ -114,4 +140,4 @@ Every change comes with a prompt in `updates/` for the agent that runs the serve
 - `public/` app (index.html, app.js, style.css, sw.js, icons)
 - `scripts/icons.js` regenerates icons
 - `updates/` step-by-step update prompts for the server's agent
-- `data/` created at runtime: `db.json` (lists, items, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
+- `data/` created at runtime: `db.json` (lists with their owners/members, items, each person's list order, push subs), `auth.json` (users, passkeys, sessions, hashed tokens), `vapid.json` (push keys). Back this up.
