@@ -71,12 +71,119 @@ function row(item) {
   li.innerHTML = `<div class="bg" aria-hidden="true">Eyða</div>
     <div class="fg">
       <button class="check" aria-label="${item.done ? 'Taka af' : 'Klára'}"><span>${item.done ? '✓' : ''}</span></button>
-      <span class="text"></span>
+      <div class="body"><span class="text"></span></div>
       <button class="del" aria-label="Eyða" title="Eyða">×</button>
       ${item.done ? '' : '<span class="handle" aria-label="Draga" title="Draga til að raða">⋮⋮</span>'}
     </div>`;
   li.querySelector('.text').textContent = item.text;
+  if (item.note) li.querySelector('.body').append(noteEl(item));
   return li;
+}
+
+// ---------- Notes ----------
+// A task may have a short note, shown as one cut-off line under it. Tap: show all of it; tap again: edit.
+// Links open directly. A note is added from the line that shows while the task's text is edited.
+// Keep LINK, noteParts and noteOver in step with server.js.
+const LINK = /(?:https?:\/\/|www\.)[^\s<>"]+|[\p{L}\d-]+(?:\.[\p{L}\d-]+)*\.(?:is|com|net|org|io|app|dev|eu|dk|no|se|fi|de|uk)(?![\p{L}\d.@-]*[\p{L}\d@])(?:[\/?#][^\s<>"]*)?/giu;
+// Splits a note into plain strings and links ({ href, label }). A link shows as just its site.
+function noteParts(note) {
+  const out = [];
+  let at = 0;
+  for (const m of note.matchAll(LINK)) {
+    if (/[@\p{L}\d.\/-]$/u.test(note.slice(at, m.index))) continue; // part of an e-mail address or a longer word
+    let raw = m[0].replace(/[.,;:!?'"“”»\]]+$/, '');
+    while (raw.endsWith(')') && raw.split(')').length > raw.split('(').length) raw = raw.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    const href = /^https?:/i.test(raw) ? raw : 'https://' + raw;
+    const label = raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[\/?#]/)[0];
+    if (!label || !URL.canParse(href)) continue;
+    out.push(note.slice(at, m.index), { href, label });
+    at = m.index + raw.length;
+  }
+  return [...out, note.slice(at)].filter(Boolean);
+}
+// Links count as their short label, so a long address doesn't use up the limit (or get cut in half).
+// Returns how many characters over the limit a note is (0 or less = fits).
+const noteOver = (note) => note.length > 2000 ? note.length - 2000 : noteParts(note).reduce((n, p) => n + (p.label || p).length, 0) - 200;
+let openNote = null; // id of the item whose note is shown in full
+
+function noteEl(item) {
+  const el = document.createElement('div');
+  el.className = 'note' + (item.id === openNote ? ' open' : '');
+  el.append(...noteParts(item.note).map((p) => {
+    if (typeof p === 'string') return p;
+    const a = document.createElement('a');
+    Object.assign(a, { href: p.href, title: p.href, textContent: p.label, target: '_blank', rel: 'noopener noreferrer', draggable: false });
+    return a;
+  }));
+  return el;
+}
+function closeNote() {
+  openNote = null;
+  for (const el of document.querySelectorAll('.note.open')) el.classList.remove('open');
+}
+function tapNote(li, item, el) {
+  if (!getSelection().isCollapsed) return; // selecting text, not tapping
+  if (item.id !== openNote && el.scrollWidth > el.clientWidth) { openNote = item.id; el.classList.add('open'); } else startNote(li, item);
+}
+
+function startNote(li, item) {
+  busy = true;
+  const old = li.querySelector('.note');
+  const input = document.createElement('textarea');
+  Object.assign(input, { className: 'noteEdit', rows: 1, value: item.note || '', placeholder: 'Minnispunktur…', enterKeyHint: 'done' });
+  input.setAttribute('aria-label', 'Minnispunktur');
+  if (old) old.replaceWith(input); else li.querySelector('.body').append(input);
+  const fit = () => {
+    if (/[\r\n]/.test(input.value)) input.value = input.value.replace(/\s*[\r\n]+\s*/g, ' ');
+    // Too long: drop what was just typed or pasted, from its end, like maxlength does.
+    let v = input.value, at = input.selectionEnd;
+    for (let n; at > 0 && (n = Math.min(at, noteOver(v))) > 0; at -= n) v = v.slice(0, at - n) + v.slice(at);
+    if (v !== input.value) { input.value = v; input.setSelectionRange(at, at); }
+    input.style.height = 'auto';
+    input.style.height = input.scrollHeight + 'px';
+  };
+  let finished = false;
+  const finish = (saveIt) => {
+    if (finished) return;
+    fit();
+    finished = true;
+    busy = false;
+    const prev = item.note || '';
+    const note = saveIt ? input.value.replace(/\s+/g, ' ').trim() : prev;
+    const put = (n, extra) => { items = items.map((i) => (i.id === item.id ? { ...i, note: n || undefined, ...extra } : i)); persist(); };
+    if (note !== prev) {
+      put(note, { editedAt: Date.now() });
+      api('PATCH', `/api/items/${item.id}`, { note }).catch(() => {
+        put(prev); render();
+        alert('Ekki tókst að vista minnispunktinn');
+      });
+    }
+    if (openNote === item.id) openNote = null;
+    settle(() => { if (note) input.replaceWith(noteEl({ ...item, note })); else input.remove(); });
+  };
+  input.addEventListener('input', (e) => { if (!e.isComposing) fit(); });
+  input.addEventListener('blur', () => finish(true));
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing) return;
+    if (e.key === 'Enter') { e.preventDefault(); finish(true); }
+    if (e.key === 'Escape') finish(false);
+  });
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+  fit();
+}
+
+// Leaving a field changes a row's height. Wait until the tap that caused it is over, so the rows
+// below don't move away from under the finger.
+const settling = [];
+function settle(fn) {
+  settling.push(fn);
+  if (!pressing) setTimeout(settleNow, 80);
+}
+function settleNow() {
+  if (pressing) return; // pointerup runs it
+  for (const fn of settling.splice(0)) fn();
+  if (pending && !busy) render();
 }
 
 // ---------- Actions ----------
@@ -96,7 +203,10 @@ $('#add').addEventListener('submit', async (e) => {
 
 document.addEventListener('click', (e) => {
   const li = e.target.closest('#active li, #done li');
-  if (!li || Date.now() < noClickUntil) return;
+  if (openNote && !(li && li.dataset.id === openNote && e.target.closest('.note'))) closeNote();
+  if (!li) return;
+  if (Date.now() < noClickUntil) return e.preventDefault(); // the end of a swipe, which may be on a link
+  if (e.target.closest('.note a')) return;
   const id = li.dataset.id;
   const item = items.find((i) => i.id === id);
   if (!item) return;
@@ -111,6 +221,8 @@ document.addEventListener('click', (e) => {
     removeItem(id);
   } else if (e.target.closest('.text')) {
     startEdit(li, item);
+  } else if (e.target.closest('.note') && id !== 'tmp') {
+    tapNote(li, item, e.target.closest('.note'));
   }
 });
 
@@ -120,7 +232,20 @@ function startEdit(li, item) {
   busy = true;
   el.contentEditable = 'true';
   el.focus();
-  const finish = (saveIt) => {
+  let add = null; // "+ Minnispunktur", while editing a task without a note
+  if (!item.note && item.id !== 'tmp') {
+    add = document.createElement('button');
+    add.className = 'addNote';
+    add.textContent = '+ Minnispunktur';
+    el.after(add);
+    add.addEventListener('mousedown', (e) => e.preventDefault()); // keep focus in the text until the click
+    add.addEventListener('click', () => finish(true, true));
+    add.addEventListener('blur', (e) => { if (e.relatedTarget !== el) finish(true); });
+  }
+  let finished = false;
+  const finish = (saveIt, toNote) => {
+    if (finished) return;
+    finished = true;
     el.removeEventListener('blur', onBlur);
     el.removeEventListener('keydown', onKey);
     el.contentEditable = 'false';
@@ -131,9 +256,9 @@ function startEdit(li, item) {
       item.editedAt = Date.now();
       api('PATCH', `/api/items/${item.id}`, { text });
     } else el.textContent = item.text;
-    if (pending) render();
+    if (toNote) { add.remove(); startNote(li, item); } else settle(() => { if (add) add.remove(); });
   };
-  const onBlur = () => finish(true);
+  const onBlur = (e) => { if (!add || e.relatedTarget !== add) finish(true); };
   const onKey = (e) => {
     if (e.key === 'Enter') { e.preventDefault(); el.blur(); }
     if (e.key === 'Escape') { el.textContent = item.text; el.blur(); }
@@ -233,7 +358,7 @@ let sw = null, noClickUntil = 0;
 addEventListener('pointerdown', () => { pressing = true; }, true);
 for (const t of ['pointerup', 'pointercancel']) {
   // Render a moment later, so the click that follows the tap lands on the row it started on.
-  addEventListener(t, () => { pressing = false; setTimeout(() => { if (pending && !busy && !pressing) render(); }, 60); }, true);
+  addEventListener(t, () => { pressing = false; setTimeout(settleNow, 60); }, true);
 }
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType !== 'touch' || busy || sw) return;

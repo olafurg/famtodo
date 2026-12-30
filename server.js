@@ -150,7 +150,7 @@ function listView(l, uid) {
   return { id: l.id, name: l.name, open: l.open, by: l.by, createdAt: l.createdAt, owners: l.owners, members: l.open ? [] : l.members, sort: l.sort || null, role: isOwner(l, uid) ? 'owner' : canSee(l, uid) ? 'member' : null };
 }
 // A list's sort mode, shared by everyone on it: none (manual order, by drag) or { by, dir }.
-// by: alpha (Icelandic a-ö, case ignored), added (when added, or re-added), edited (last text edit,
+// by: alpha (Icelandic a-ö, case ignored), added (when added, or re-added), edited (last text or note edit,
 // else when added). The manual order (pos) is kept while sorted, so switching back restores it.
 // Keep in step with byMode in public/app.js.
 const SORTS = ['alpha', 'added', 'edited'];
@@ -175,6 +175,34 @@ function sorted(listIds) {
   });
   const done = its.filter((i) => i.done).sort((a, b) => b.doneAt - a.doneAt);
   return [...active, ...done];
+}
+// An item may have a short note: one line, up to 200 characters. Keep LINK, noteParts and noteOver
+// in step with public/app.js.
+const LINK = /(?:https?:\/\/|www\.)[^\s<>"]+|[\p{L}\d-]+(?:\.[\p{L}\d-]+)*\.(?:is|com|net|org|io|app|dev|eu|dk|no|se|fi|de|uk)(?![\p{L}\d.@-]*[\p{L}\d@])(?:[\/?#][^\s<>"]*)?/giu;
+// Splits a note into plain strings and links ({ href, label }). A link shows as just its site.
+function noteParts(note) {
+  const out = [];
+  let at = 0;
+  for (const m of note.matchAll(LINK)) {
+    if (/[@\p{L}\d.\/-]$/u.test(note.slice(at, m.index))) continue; // part of an e-mail address or a longer word
+    let raw = m[0].replace(/[.,;:!?'"“”»\]]+$/, '');
+    while (raw.endsWith(')') && raw.split(')').length > raw.split('(').length) raw = raw.slice(0, -1).replace(/[.,;:!?]+$/, '');
+    const href = /^https?:/i.test(raw) ? raw : 'https://' + raw;
+    const label = raw.replace(/^https?:\/\//i, '').replace(/^www\./i, '').split(/[\/?#]/)[0];
+    if (!label || !URL.canParse(href)) continue;
+    out.push(note.slice(at, m.index), { href, label });
+    at = m.index + raw.length;
+  }
+  return [...out, note.slice(at)].filter(Boolean);
+}
+// Links count as their short label, so a long address doesn't use up the limit (or get cut in half).
+// Returns how many characters over the limit a note is (0 or less = fits).
+const noteOver = (note) => note.length > 2000 ? note.length - 2000 : noteParts(note).reduce((n, p) => n + (p.label || p).length, 0) - 200;
+function cleanNote(v) {
+  if (v !== null && typeof v !== 'string') throw Object.assign(new Error('note: texti eða null'), { status: 400 });
+  const note = (v || '').replace(/\s+/g, ' ').trim();
+  if (noteOver(note) > 0) throw Object.assign(new Error('Minnispunktur má mest vera 200 stafir'), { status: 400 });
+  return note || undefined; // undefined = no note, left out of the JSON
 }
 const topPos = (listId) => Math.min(0, ...db.items.filter((i) => !i.done && i.listId === listId).map((i) => i.pos)) - 1;
 function state(uid) {
@@ -455,7 +483,7 @@ const server = http.createServer(async (req, res) => {
       const ref = url.searchParams.get('list');
       const list = ref && findList(ref, uid);
       if (ref && !list) return send(res, 404, { error: 'Listinn fannst ekki' });
-      const line = (i) => `${i.done ? '[x]' : '[ ]'} ${i.text}  (${i.id})`;
+      const line = (i) => `${i.done ? '[x]' : '[ ]'} ${i.text}  (${i.id})${i.note ? `\n    ${i.note}` : ''}`;
       const mine = myLists(uid);
       if (url.searchParams.get('format') === 'text') {
         const out = list ? sorted([list.id]).map(line) : mine.flatMap((l) => [`# ${l.name}`, ...sorted([l.id]).map(line), '']);
@@ -472,22 +500,24 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    // Body: { text, list? } where list is an id or name (default: first list).
+    // Body: { text, list?, note? } where list is an id or name (default: first list).
     if (p === '/api/items' && req.method === 'POST') {
       const b = await readBody(req);
       const list = findList(b.list, uid);
       if (!list) return send(res, 404, { error: 'Listinn fannst ekki' });
       const t = String(b.text || '').trim().slice(0, 500);
       if (!t) return send(res, 400, { error: 'Texti vantar' });
+      const note = b.note === undefined ? undefined : cleanNote(b.note);
       // Re-adding something already checked off on that list just unchecks it (moved to the top) instead of duplicating it.
       const old = db.items.find((i) => i.listId === list.id && i.done && lower(i.text) === lower(t));
       if (old) {
         Object.assign(old, { done: false, doneAt: null, pos: topPos(list.id), addedAt: Date.now() });
+        if (b.note !== undefined) old.note = note; // otherwise it keeps the note it had
         save(); broadcast();
         notify(me.id, list, `${me.name} bætti við: ${old.text}`);
         return send(res, 200, old);
       }
-      const item = { id: newId(), listId: list.id, text: t, done: false, pos: topPos(list.id), doneAt: null, by: me.name, createdAt: Date.now() };
+      const item = { id: newId(), listId: list.id, text: t, note, done: false, pos: topPos(list.id), doneAt: null, by: me.name, createdAt: Date.now() };
       db.items.push(item);
       save(); broadcast();
       notify(me.id, list, `${me.name} bætti við: ${t}`);
@@ -506,6 +536,8 @@ const server = http.createServer(async (req, res) => {
       }
       if (req.method === 'PATCH') {
         const b = await readBody(req);
+        const note = b.note === undefined ? item.note : cleanNote(b.note);
+        if (note !== item.note) { item.note = note; item.editedAt = Date.now(); }
         if (typeof b.text === 'string' && b.text.trim() && b.text.trim().slice(0, 500) !== item.text) {
           item.text = b.text.trim().slice(0, 500);
           item.editedAt = Date.now();
