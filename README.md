@@ -37,13 +37,20 @@ Each list is **open** or **closed** (asked when you create it; new lists start c
   (for an open list, the oldest user who has it). A closed list with nobody left is deleted.
 - Lists from before sharing became open, owned by whoever created them (by name), else by the admins.
 
+## Notes
+
+A task can have a short note (one line, up to 200 characters; a link counts as just its site name).
+Tap the task's text and then "+ Minnispunktur" to add one. The list shows one cut-off line: tap it to see
+all of it, tap again to edit, empty it to remove it. Links open in a new tab.
+A checked-off task keeps its note, also when it is added again.
+
 ## Sorting
 
 ⇅ in the header picks how the list on screen is sorted, for everyone on it: own order (drag with ⋮⋮, the default),
 A–Ö (Icelandic order, case ignored), date added, or date last edited, each ascending or descending.
 A sort stays on: new and edited items land in place, and drag handles hide. Switching back to own order
 restores it as it was. "Afturkalla" in the toast undoes a sort change for 5 s.
-Date added counts re-adding a checked-off item; date edited is the last text change (else date added).
+Date added counts re-adding a checked-off item; date edited is the last text or note change (else date added).
 Checked-off items stay newest first.
 
 ```sh
@@ -124,9 +131,9 @@ A token acts as its user: it sees and changes exactly the lists that user can. A
 | POST | `/api/lists/reorder` | `{"ids":[...]}` | set your own list order |
 | GET | `/api/items?list=Innkaup` | | one list's items (active first in the list's sort, then done) |
 | GET | `/api/items` | | all your lists and their items |
-| GET | `/api/items?format=text[&list=...]` | | `[ ] text  (id)` lines, grouped under `# List` without `list` |
-| POST | `/api/items` | `{"text":"Mjólk","list":"Innkaup"}` | add (goes to top; a matching done item on that list is unchecked instead) |
-| PATCH | `/api/items/:id` | `{"done":true}`, `{"text":"..."}`, `{"list":"..."}` | check, uncheck, edit, move to another list |
+| GET | `/api/items?format=text[&list=...]` | | `[ ] text  (id)` lines, each followed by its note (if any) on an indented line, grouped under `# List` without `list` |
+| POST | `/api/items` | `{"text":"Mjólk","list":"Innkaup","note":"..."}` | add, `note` optional (goes to top; a matching done item on that list is unchecked instead) |
+| PATCH | `/api/items/:id` | `{"done":true}`, `{"text":"..."}`, `{"note":"..."}`, `{"list":"..."}` | check, uncheck, edit, set the note (`""` or `null` removes it), move to another list |
 | DELETE | `/api/items/:id` | | delete |
 | POST | `/api/reorder` | `{"ids":[...]}` | set own order of a list's active items (shows when the list isn't sorted) |
 

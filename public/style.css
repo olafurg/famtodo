@@ -27,8 +27,16 @@ li.dragging { position: relative; z-index: 2; box-shadow: 0 8px 24px rgba(0,0,0,
 .check { width: 40px; height: 40px; display: grid; place-items: center; flex: none; }
 .check span { width: 24px; height: 24px; border-radius: 50%; border: 2px solid var(--muted); display: grid; place-items: center; font-size: 14px; color: #fff; }
 .done .check span { background: var(--accent); border-color: var(--accent); }
-.text { flex: 1; min-width: 0; padding: 8px 4px; overflow-wrap: anywhere; outline: none; cursor: text; user-select: text; -webkit-user-select: text; }
+.body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.text { padding: 8px 4px; overflow-wrap: anywhere; outline: none; cursor: text; user-select: text; -webkit-user-select: text; }
 .text[contenteditable="true"] { background: var(--bg); border-radius: 8px; padding: 8px; }
+/* Notes: one cut-off line under the task; .open shows all of it. */
+.text:has(+ .note), .text:has(+ .noteEdit), .text:has(+ .addNote) { padding-bottom: 2px; }
+.note { padding: 0 4px 8px; font-size: 14px; color: var(--muted); cursor: pointer; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; user-select: text; -webkit-user-select: text; }
+.note.open { white-space: normal; overflow-wrap: anywhere; }
+.note a { color: var(--accent); }
+.noteEdit { font: inherit; font-size: 16px; /* smaller makes iOS zoom in */ width: 100%; margin: 2px 0 6px; padding: 6px 8px; border: 0; border-radius: 8px; outline: none; resize: none; overflow: hidden; background: var(--bg); color: var(--ink); }
+.addNote { align-self: flex-start; padding: 4px 4px 8px; font-size: 14px; color: var(--muted); }
 .done .text { color: var(--muted); text-decoration: line-through; }
 /* Item rows: .fg is the card, .bg the red "Eyða" strip revealed by swiping left. */
 li.item { display: block; position: relative; padding: 0; border: 0; background: none; }
